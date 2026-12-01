@@ -451,6 +451,7 @@ class ES implements LangInterface
   'Field [[%s]] is not of type password' => 'El campo [[%s]] no es de tipo contraseña',
   'Wrong [[%s]] value' => 'Valor no válido en [[%s]]',
   'This email address has blocked email delivery, so password reset via email is unavailable. Please contact support for assistance.' => 'Esta dirección de correo electrónico ha bloqueado la entrega de correos, por lo que el restablecimiento de contraseña por correo no está disponible. Por favor, contacte al soporte para obtener ayuda.',
+  'First delete the index on the number field [[%s]] of table [[%s]] before changing its type.' => 'Primero elimine el índice del campo numérico [[%s]] de la tabla [[%s]] antes de cambiar su tipo.',
 );
 	public function num2str($num): string
 	{

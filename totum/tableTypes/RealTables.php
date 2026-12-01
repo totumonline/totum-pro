@@ -87,7 +87,10 @@ abstract class RealTables extends aTable
     public function createIndex($columnName)
     {
         if ($columnName !== 'id') {
-            $this->Totum->getModel($this->tableRow['name'])->createIndexOnJsonbField($columnName);
+            $this->Totum->getModel($this->tableRow['name'])->createIndexOnJsonbField(
+                $columnName,
+                ($this->fields[$columnName]['type'] ?? '') === 'number'
+            );
         }
     }
 
@@ -2026,13 +2029,18 @@ abstract class RealTables extends aTable
 
             if ($value === '' || is_null($value)) {
                 switch ($operator) {
+                    /*An empty number is stored as null. No comparison with '' for numbers — the index on a number field is used*/
                     case '=':
                     case '<=':
-                        $where[] = '(' . $fieldQuoted . '::text = \'\' OR ' . $fieldQuoted . ' is NULL)';
+                        $where[] = $isNumeric
+                            ? '(' . $fieldQuoted . ' is NULL)'
+                            : '(' . $fieldQuoted . '::text = \'\' OR ' . $fieldQuoted . ' is NULL)';
                         break;
                     case '!=':
                     case '>':
-                        $where[] = '(' . $fieldQuoted . '::text != \'\' AND ' . $fieldQuoted . ' is NOT NULL)';
+                        $where[] = $isNumeric
+                            ? '(' . $fieldQuoted . ' is NOT NULL)'
+                            : '(' . $fieldQuoted . '::text != \'\' AND ' . $fieldQuoted . ' is NOT NULL)';
                         break;
                     case '>=':
                         $where[] = 'true';
@@ -2046,11 +2054,14 @@ abstract class RealTables extends aTable
                     $operator = 'IS DISTINCT FROM';
                 }
 
-                $where[] = '' . $fieldQuoted . ' ' . $operator . ' ? '
-                    . (in_array(
-                        $operator,
-                        ['<', '<=']
-                    ) ? ' OR (' . $fieldQuoted . '::text = \'\' OR ' . $fieldQuoted . ' is NULL)' : '');
+                $emptyIsLess = '';
+                if (in_array($operator, ['<', '<='])) {
+                    $emptyIsLess = $isNumeric
+                        ? ' OR ' . $fieldQuoted . ' is NULL'
+                        : ' OR (' . $fieldQuoted . '::text = \'\' OR ' . $fieldQuoted . ' is NULL)';
+                }
+
+                $where[] = '' . $fieldQuoted . ' ' . $operator . ' ? ' . $emptyIsLess;
 
                 $params[] = $value;
             }

@@ -67,6 +67,8 @@ class TablesFields extends Model
             }
         }
 
+        $this->checkNumberIndexOnTypeChange($params, $oldRow);
+
         $r = parent::update($params, $where);
 
         if ($oldRow && ($table = $this->Totum->getTableRow($oldRow['table_id']['v'])) && $table['type'] !== 'tmp' && $table['type'] !== 'calcs') {
@@ -215,6 +217,30 @@ class TablesFields extends Model
 
         if ($category === 'footer' && !is_subclass_of(Totum::getTableClass($tableRow), JsonTables::class)) {
             throw new errorException($this->translate('You cannot create a [[footer]] field for [[non-calculated]] tables.'));
+        }
+    }
+
+    /**
+     * The index of a number field is built with a cast to NUMERIC — the type must not be changed while the index exists
+     */
+    private function checkNumberIndexOnTypeChange(array $params, ?array $oldRow): void
+    {
+        if (!$oldRow || !key_exists('data_src', $params) || $oldRow['category']['v'] !== 'column') {
+            return;
+        }
+
+        $oldType = $oldRow['data_src']['v']['type']['Val'] ?? null;
+        $newType = json_decode($params['data_src'], true)['v']['type']['Val'] ?? null;
+
+        if ($oldType === $newType || !in_array('number', [$oldType, $newType], true)) {
+            return;
+        }
+
+        $tableRow = $this->Totum->getTableRow($oldRow['table_id']['v']);
+
+        if (in_array($oldRow['name']['v'], $tableRow['indexes'] ?? [], true)) {
+            throw new errorException($this->translate('First delete the index on the number field [[%s]] of table [[%s]] before changing its type.',
+                [$oldRow['name']['v'], $tableRow['name']]));
         }
     }
 
