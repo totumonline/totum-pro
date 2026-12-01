@@ -66,7 +66,8 @@ class Cycle
     {
         return CalcsTableCycleVersion::init($this->Totum->getConfig())->executePrepared(
             true,
-            ['table_name' => $tableName, 'cycle' => $this->getId()],
+            /*cycle is a number field: N — compare as numeric, the same expression as in the index of a number field*/
+            ['table_name' => $tableName, 'Ncycle' => (int)$this->getId()],
             'version, auto_recalc'
         )->fetch(PDO::FETCH_NUM) ?: null;
     }
@@ -290,8 +291,9 @@ class Cycle
 
     public function getViewTablesWithOrds()
     {
-        $data = CalcsTableCycleVersion::init($this->Totum->getConfig())->getAll(
-            ['cycles_table' => $this->getCyclesTableId(), 'cycle' => $this->getId()],
+        /*Prepared: getAll does not know N (numeric comparison of the number field cycle)*/
+        $data = CalcsTableCycleVersion::init($this->Totum->getConfig())->getAllPrepared(
+            ['cycles_table' => $this->getCyclesTableId(), 'Ncycle' => (int)$this->getId()],
             'table_name,ord,sort'
         );
         $dataWithOrd = [];
