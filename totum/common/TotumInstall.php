@@ -1336,17 +1336,8 @@ CONF;
                                                             ['v' => $table['version']],
                                                             JSON_UNESCAPED_UNICODE
                                                         )],
-                                                        ['cycle' => json_encode(
-                                                            ['v' => $rowId],
-                                                            JSON_UNESCAPED_UNICODE
-                                                        ),
-                                                            'table_name' => json_encode(
-                                                                ['v' => $tName],
-                                                                JSON_UNESCAPED_UNICODE
-                                                            ), 'cycles_table' => json_encode(
-                                                            ['v' => $tableId],
-                                                            JSON_UNESCAPED_UNICODE
-                                                        ),]
+                                                        /*The where gets plain values — the Model compares them with field->>'v'; cycle is a number field (N)*/
+                                                        ['Ncycle' => (int)$rowId, 'table_name' => $tName, 'cycles_table' => $tableId]
                                                     );
                                                 }
                                             }
