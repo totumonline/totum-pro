@@ -453,6 +453,7 @@ class RU implements LangInterface
   'Field [[%s]] is not of type password' => 'Поле [[%s]] не является паролем',
   'Wrong [[%s]] value' => 'Неверное значение в [[%s]]',
   'This email address has blocked email delivery, so password reset via email is unavailable. Please contact support for assistance.' => 'Этот адрес электронной почты заблокировал доставку писем, поэтому сброс пароля через электронную почту недоступен. Пожалуйста, обратитесь в службу поддержки за помощью.',
+  'First delete the index on the number field [[%s]] of table [[%s]] before changing its type.' => 'Сначала удалите индекс по числовому полю [[%s]] таблицы [[%s]] перед сменой его типа.',
 );
 	public function num2str($num): string
     {
