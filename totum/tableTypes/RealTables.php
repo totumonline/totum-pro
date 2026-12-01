@@ -1610,6 +1610,47 @@ abstract class RealTables extends aTable
         return [$whereStr, $params];
     }
 
+    /**
+     * ttm__or: the rows that can match, through @> of the whole value — for the GIN index ((field -> 'v') jsonb_path_ops)
+     * Returns [sql, params] or null if it can't be expressed with @>
+     */
+    protected function getJsonbOrIndexWhere(string $fieldQuotedJsonb, string $key, array $or): ?array
+    {
+        $isLists = is_array($or[0] ?? null);
+
+        /*a long list of values: the index scans of every value are slower than the comparison itself*/
+        if (!$isLists && count($or) > 30) {
+            return null;
+        }
+
+        $jsons = [];
+
+        foreach ($or as $_v) {
+            if ($isLists) {
+                $json = json_encode($_v, JSON_UNESCAPED_UNICODE);
+                $jsons[] = $json;
+                if (!is_array($_v)) {
+                    $jsons[] = '[' . $json . ']';
+                }
+            } else {
+                $_v = (string)$_v;
+                /*text of a list or row*/
+                if (preg_match('/^\s*[\[{]/', $_v)) {
+                    return null;
+                }
+                $jsons[] = json_encode($_v, JSON_UNESCAPED_UNICODE);
+                if (in_array($_v, ['true', 'false'], true) || preg_match('/^-?(0|[1-9]\d*)(\.\d+)?$/', $_v)) {
+                    $jsons[] = $_v;
+                }
+            }
+        }
+
+        return [
+            implode(' OR ', array_fill(0, count($jsons), "$fieldQuotedJsonb @> ?::jsonb")),
+            array_map(fn($json) => '{' . json_encode($key) . ':' . $json . '}', $jsons)
+        ];
+    }
+
     protected function processFieldWhere($fieldName, string $operator, mixed $value): array
     {
         if ((array)$value === ['*ALL*']) {
@@ -1808,6 +1849,13 @@ abstract class RealTables extends aTable
                                     } elseif ($isJsonbFilter && is_array($v) && preg_match('/^[a-z0-9_-]+$/i', $k)
                                         && (key_exists('ttm__or', $v) && is_array($v['ttm__or']) && !empty($v['ttm__or']))
                                     ) {
+                                        /*GIN-index: narrows the rows, the condition itself is below*/
+                                        $indexWhere = $trueFalse === 'TRUE' ? $this->getJsonbOrIndexWhere($fieldQuotedJsonb, (string)$k, $v['ttm__or']) : null;
+                                        if ($indexWhere) {
+                                            $where_tmp .= '(' . $indexWhere[0] . ') AND ( ';
+                                            array_push($params, ...$indexWhere[1]);
+                                        }
+
                                         if(is_array($v['ttm__or'][0] ?? null)){
                                             foreach (array_values($v['ttm__or']) as $i => $_v) {
 
@@ -1830,6 +1878,10 @@ abstract class RealTables extends aTable
                                                 $params[] = (string)$_v;
                                             }
                                             $where_tmp .= " ) ) ";
+                                        }
+
+                                        if ($indexWhere) {
+                                            $where_tmp .= ' ) ';
                                         }
 
 
