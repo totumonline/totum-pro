@@ -78,9 +78,11 @@ class Model
         $this->Sql->exec("CREATE {$q1} INDEX {$this->table}___ind___{$columnName} ON {$this->table} ({$columnName})");
     }
 
-    public function createIndexOnJsonbField($columnName)
+    public function createIndexOnJsonbField($columnName, $isNumeric = false)
     {
-        $this->Sql->exec("CREATE INDEX IF NOT EXISTS {$this->table}___ind___{$columnName} ON {$this->table} (({$columnName} ->> 'v'))");
+        /*The where of a number field is built with the cast (field->>'v')::NUMERIC — the index must have the same expression*/
+        $expr = $isNumeric ? "(({$columnName} ->> 'v')::numeric)" : "({$columnName} ->> 'v')";
+        $this->Sql->exec("CREATE INDEX IF NOT EXISTS {$this->table}___ind___{$columnName} ON {$this->table} ({$expr})");
         $this->Sql->exec('ANALYZE ' . $this->table);
     }
 
