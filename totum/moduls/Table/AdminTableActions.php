@@ -175,13 +175,15 @@ class AdminTableActions extends WriteTableActions
     public function getCodeInAddFields()
     {
         if (!empty($this->post['forCycles']) && ($cycles = json_decode($this->post['forCycles'], true))) {
-            $tablesVersions = $this->Totum->getNamedModel(CalcsTableCycleVersion::class)->getAll(
-                ['cycles_table' => $this->Table->getTableRow()['id'], 'cycle' => $cycles, 'is_del' => false],
+            /*cycle is a number field: N — compare as numeric (prepared: getAll does not know N), the values are always converted to numbers*/
+            $tablesVersions = $this->Totum->getNamedModel(CalcsTableCycleVersion::class)->executePrepared(
+                true,
+                ['cycles_table' => $this->Table->getTableRow()['id'], 'Ncycle' => array_map('intval', (array)$cycles), 'is_del' => false],
                 'version, table_name',
                 null,
                 null,
                 'version, table_name'
-            );
+            )->fetchAll();
             $where = [];
             $params = [];
             foreach ($tablesVersions as $row) {
