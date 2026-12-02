@@ -22,6 +22,9 @@ class MCPTools
 {
     public const DEFAULT_LIMIT = 50;
     public const MAX_LIMIT = 500;
+    /* exec_code: a longer result goes to a file */
+    public const EXEC_RESULT_INLINE = 5000;
+    protected const EXEC_RESULT_HEAD = 2000;
 
     protected const TABLE_PROPS = [
         'table' => ['type' => 'string', 'description' => 'Table id or name'],
@@ -416,11 +419,22 @@ class MCPTools
                     . 'for the category and the table type with its title, kind, default, values, parent (a setting is shown and works only when its parent is on) '
                     . 'and state. With table + field (or id of the row of tables_fields) — the current values of the field. '
                     . 'Write data_src with edit / insert_row / edit_panel of tables_fields as {"setting": value} — only the changed settings, '
-                    . 'the others are kept (a new field — the defaults of the panel); null switches a setting off; "type" changes the type (the list of settings).',
+                    . 'the others are kept (a new field — the defaults of the panel); null switches a setting off; "type" changes the type (the list of settings). '
+                    . 'Several fields in one table (a row per field): ids, or table + fields ("*" — all), with settings — only these settings as columns.',
                 'props' => [
                     'table' => ['type' => 'string', 'description' => 'Table of the field (id or name): its type selects the settings; with field — the current values'],
                     'field' => ['type' => 'string', 'description' => 'Name of an existing field of the table'],
                     'id' => ['type' => 'integer', 'description' => 'Instead of table + field: id of the row of the field in tables_fields'],
+                    'ids' => static::IDS + ['description' => 'Several fields: ids of the rows of tables_fields (any tables, any versions)'],
+                    'fields' => ['type' => ['string', 'array'], 'items' => ['type' => 'string'],
+                        'description' => 'Several fields of table: "*" — all, or a list of names (filters: field_type, field_category)'],
+                    'settings' => static::NAMES + ['description' => 'Several fields: only these settings, a column per setting (value when it works, off, hidden, — not in the panel); '
+                            . 'without it — the settings that work of every field'],
+                    'field_type' => ['type' => 'string', 'description' => 'Several fields: only the fields of this type'],
+                    'field_category' => ['type' => 'string', 'enum' => MCPSettingsSearch::FIELD_CATEGORIES, 'description' => 'Several fields: only the fields of this category'],
+                    'versions' => ['type' => 'boolean', 'description' => 'Several fields of a calcs table: also the not default versions (default — the default version only)'],
+                    'offset' => ['type' => 'integer', 'description' => 'Several fields: offset (next page)'],
+                    'limit' => ['type' => 'integer', 'description' => 'Several fields: on page, default ' . MCPSettingsSearch::FIELDS_DEFAULT_LIMIT . ', max ' . MCPSettingsSearch::FIELDS_MAX_LIMIT],
                     'type' => ['type' => 'string', 'description' => 'Field type (string, number, select, tree, checkbox, date, button, link, text, comments, file, unic, password, listRow, chart); '
                         . 'with a field — the settings it would have after the change of the type'],
                     'category' => ['type' => 'string', 'enum' => ['param', 'filter', 'column', 'footer'], 'description' => 'Default column (a field — its category)'],
@@ -438,6 +452,8 @@ class MCPTools
                         'code' => ['type' => 'string', 'description' => 'Totum action code, e.g. "=: set(table: \'orders\'; field: \'status\' = \"done\"; where: \'id\' = #id)"'],
                         'id' => ['type' => 'integer', 'description' => 'Row of the table: the context of #field (like a button of the row); omit — the table without a row'],
                         'vars' => ['type' => 'object', 'description' => 'Variables of the code {name: value} — $#name'],
+                        'result_file' => ['type' => 'boolean', 'description' => 'The whole result to a file (stdio — a path on the disk, HTTP — a curl link) '
+                            . 'instead of the answer; a result longer than ' . self::EXEC_RESULT_INLINE . ' chars goes to a file anyway (the answer shows its beginning)'],
                     ],
                 'required' => ['table', 'code'],
                 'creator' => true,
@@ -463,6 +479,51 @@ class MCPTools
                     'limit' => ['type' => 'integer', 'description' => 'Codes on page, default ' . MCPCodeSearch::DEFAULT_LIMIT . ', max ' . MCPCodeSearch::MAX_LIMIT],
                 ],
                 'required' => [],
+                'creator' => true,
+                'noDebug' => true,
+            ],
+            'search_settings' => [
+                'description' => 'Creator: search through the settings of the structure without reading the database — scope tables: the columns of the rows of tables '
+                    . '(rights edit_roles, read_roles, insert_roles, delete_roles, csv_roles…, type, actual, cycles_access_type, pagination, order_field…); '
+                    . 'scope fields: the settings of data_src of the fields (webRoles, editRoles, hidden, pressableOnOnlyRead, type, multiple, codeSelect…) with their states '
+                    . '(on — works, off — switched off, hidden — its parent is off). Answer: a line per row — scope · id table[.field (category type)] · setting [state] · value. '
+                    . 'Where a role is: {"setting":"*","op":"contains","value":"12"} (or role_usage); buttons not pressable on read: '
+                    . '{"scope":"fields","field_type":"button","setting":"pressableOnOnlyRead","op":"off"}; tables with cycles access type 4: {"scope":"tables","setting":"cycles_access_type","value":"4"}.',
+                'props' => [
+                    'scope' => ['type' => ['string', 'array'], 'items' => ['type' => 'string', 'enum' => MCPSettingsSearch::SCOPES],
+                        'description' => 'tables (rows of tables), fields (data_src of tables_fields); default both (with field_type / field_category / field — fields)'],
+                    'setting' => ['type' => ['string', 'array'], 'items' => ['type' => 'string'],
+                        'description' => 'Name of a setting / a column of tables, a list of names, or "*" — all'],
+                    'op' => ['type' => 'string', 'enum' => MCPSettingsSearch::OPS,
+                        'description' => '= / != — a value (lists — the same items in any order; texts case-insensitive); contains / not_contains — items of a list '
+                            . '(value — one or a list: all of them / none of them); like — a text, % any text, without % — a part; on / off — the setting works or not '
+                            . '(fields: on and checked; tables: not empty and not false); empty / not_empty. Default = with value, on without'],
+                    'value' => ['type' => ['string', 'number', 'boolean', 'array'], 'description' => 'Value to compare: a string, number, true/false or a list (role ids — "12" or 12)'],
+                    'off' => ['type' => 'boolean', 'description' => 'Fields: also the switched-off / hidden settings (kept in data_src, do not work); without it they are counted'],
+                    'show' => static::NAMES + ['description' => 'Settings / columns to show next to every found row'],
+                    'table' => ['type' => ['string', 'array'], 'items' => ['type' => 'string'], 'description' => 'Only these tables (id or name, or a list)'],
+                    'category' => ['type' => ['string', 'array'], 'items' => ['type' => 'string'], 'description' => 'Only tables of this category (id or title of table_categories)'],
+                    'table_type' => ['type' => ['string', 'array'], 'items' => ['type' => 'string'], 'description' => 'Only tables of this type: simple, cycles, calcs, globcalcs, tmp'],
+                    'field_type' => ['type' => ['string', 'array'], 'items' => ['type' => 'string'], 'description' => 'Fields: only of this type (button, select, …)'],
+                    'field_category' => ['type' => ['string', 'array'], 'items' => ['type' => 'string', 'enum' => MCPSettingsSearch::FIELD_CATEGORIES],
+                        'description' => 'Fields: only of this category'],
+                    'field' => ['type' => ['string', 'array'], 'items' => ['type' => 'string'], 'description' => 'Fields: only with this name (or a list)'],
+                    'versions' => ['type' => 'boolean', 'description' => 'Fields: also the not default versions of calcs tables'],
+                    'offset' => ['type' => 'integer', 'description' => 'Rows offset (next page), default 0'],
+                    'limit' => ['type' => 'integer', 'description' => 'Rows on page, default ' . MCPSettingsSearch::DEFAULT_LIMIT . ', max ' . MCPSettingsSearch::MAX_LIMIT],
+                ],
+                'required' => ['setting'],
+                'creator' => true,
+                'noDebug' => true,
+            ],
+            'role_usage' => [
+                'description' => 'Creator: where a role is used — role settings of tables (edit_roles, read_roles…) and of fields (webRoles, editRoles, addRoles… — also switched-off ones, marked), '
+                    . 'branches of the tree, users with the role and the codes that check roles ($#nr, userInRoles) with its number. '
+                    . 'A ready summary over search_settings + search_codes.',
+                'props' => [
+                    'role' => ['type' => ['string', 'integer'], 'description' => 'Id or title of the role'],
+                ],
+                'required' => ['role'],
                 'creator' => true,
                 'noDebug' => true,
             ],
@@ -503,7 +564,7 @@ class MCPTools
     /* tools that do not change the data (MCP annotation readOnlyHint: clients may call them without a confirmation);
        read_table recalculates the changed like the opening of web, get_value / get_cell mark comments as read like web */
     protected const READ_ONLY_TOOLS = ['list_tables', 'get_table_schema', 'read_table', 'get_row', 'get_value', 'get_cell', 'get_select_options', 'get_file',
-        'export_table', 'get_field_settings', 'search_codes', 'search'];
+        'export_table', 'get_field_settings', 'search_codes', 'search_settings', 'role_usage', 'search'];
 
     protected function isToolOff(array $tool): bool
     {
@@ -541,6 +602,7 @@ class MCPTools
                 });
         }
         $this->rolledBack = $this->failed = false;
+        $this->afterTransaction = [];
         if ($name === 'exec_code' && !key_exists('debug', $args)) {
             $args['debug'] = true;
         }
@@ -556,9 +618,44 @@ class MCPTools
         if (!$Debug) {
             $text = $this->runTool($Totum, $Config, $name, $args);
             $Totum->transactionCommit();
-            return $text;
+            return $this->afterTransaction($text, $Config);
         }
         return $this->debugCall($Totum, $Config, $Debug, $name, $args);
+    }
+
+    /**
+     * marker => fn(Conf): string — parts of the answer made after the end of the transaction of the call
+     * (links to files: their tokens are rows of the db — a rollback of debug would drop them)
+     */
+    protected array $afterTransaction = [];
+
+    /**
+     * A part of the answer made after the end of the transaction
+     * @param \Closure $make fn(Conf $Config): string
+     * @return string the marker in the text of the answer
+     */
+    protected function deferAnswer(\Closure $make): string
+    {
+        $marker = "\x00after-transaction-" . count($this->afterTransaction) . "\x00";
+        $this->afterTransaction[$marker] = $make;
+        return $marker;
+    }
+
+    /**
+     * @param Conf $Config a live config (after a rollback the connection is closed: a clean one)
+     */
+    protected function afterTransaction(string $text, Conf $Config): string
+    {
+        foreach ($this->afterTransaction as $marker => $make) {
+            try {
+                $part = $make($Config);
+            } catch (\Throwable $e) {
+                $part = 'ERROR: ' . MCPMarkdown::plain($e->getMessage());
+            }
+            $text = str_replace($marker, $part, $text);
+        }
+        $this->afterTransaction = [];
+        return $text;
     }
 
     /**
@@ -625,7 +722,7 @@ class MCPTools
             $this->rolledBack = true;
         }
         $this->failed = $error !== null;
-        return $Debug->status($save, $error) . $text . $sections;
+        return $this->afterTransaction($Debug->status($save, $error) . $text . $sections, $save ? $Config : $Config->getClearConf());
     }
 
     /**
@@ -736,7 +833,7 @@ class MCPTools
      */
     protected function checkOneCycle(Totum $Totum, string $tool, array $args): void
     {
-        if (in_array($tool, ['list_tables', 'read_table', 'get_table_schema', 'get_field_settings', 'search_codes']) || empty($args['table'])
+        if (in_array($tool, ['list_tables', 'read_table', 'get_table_schema', 'get_field_settings', 'search_codes', 'search_settings', 'role_usage']) || empty($args['table'])
             || ($Totum->getConfig()->getTableRow(is_int($args['table']) ? $args['table'] : (string)$args['table'])['type'] ?? null) !== 'cycles') {
             return;
         }
@@ -1155,6 +1252,16 @@ class MCPTools
         return (new MCPCodeSearch($Totum, $this->Creator->fieldSettings()))->search($args);
     }
 
+    protected function toolSearchSettings(Totum $Totum, array $args): string
+    {
+        return (new MCPSettingsSearch($Totum, $this->Creator->fieldSettings()))->search($args);
+    }
+
+    protected function toolRoleUsage(Totum $Totum, array $args): string
+    {
+        return (new MCPSettingsSearch($Totum, $this->Creator->fieldSettings()))->roleUsage($args);
+    }
+
     /**
      * An action code in the context of the table / row (like a button: CalculateAction::execAction), called in debug mode only (see call)
      */
@@ -1176,10 +1283,34 @@ class MCPTools
         $vars = is_array($args['vars'] ?? null) ? $args['vars'] : [];
         $result = (new CalculateAction($code))->execAction('exec_code', $row, $row, $Table->getTbl(), $Table->getTbl(), $Table, 'exec', $vars);
 
-        $result = MCPMarkdown::scalar($result);
         return $this->markdown($Resolver, $Actions)->header() . "\n**Executed: exec_code**" . ($id ? ' · row ' . $id : '') . "\n"
-            . 'result: ' . ($result === '' ? '(empty)' : "\n~~~\n" . MCPMarkdown::cut($result, 5000) . "\n~~~") . "\n"
+            . 'result: ' . $this->execResult($Totum, $Table->getTableRow()['name'], $result, !empty($args['result_file'])) . "\n"
             . 'changed tables: ' . (($changed = $Totum->getChangedTables()) ? implode(', ', $changed) : 'none') . "\n";
+    }
+
+    /**
+     * The result of exec_code: inline, or the whole result in a file (result_file / longer than EXEC_RESULT_INLINE) — a list / object as pretty JSON
+     */
+    protected function execResult(Totum $Totum, string $table, mixed $result, bool $toFile): string
+    {
+        $text = MCPMarkdown::scalar($result);
+        if ($text === '') {
+            return '(empty)';
+        }
+        $length = mb_strlen($text);
+        if (!$toFile && $length <= static::EXEC_RESULT_INLINE) {
+            return "\n~~~\n" . $text . "\n~~~";
+        }
+        $isJson = is_array($result);
+        $content = $isJson ? json_encode($result, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT) : $text;
+        $name = 'exec_code.' . $table . '.' . date('Ymd-His') . ($isJson ? '.json' : '.txt');
+        $mime = $isJson ? 'application/json' : 'text/plain';
+        $User = $Totum->getUser();
+        $where = $this->Files->isLocal()
+            ? $this->Files->deliverContent($name, $content, $mime)
+            : $this->deferAnswer(fn(Conf $Config) => (new MCPFiles($Config, $User, $this->baseUrl))->deliverContent($name, $content, $mime));
+        return $length . ' chars' . ($isJson ? ', JSON (' . count($result) . ' item(s) at the top level)' : '') . ' — the whole result is in a file, ' . $where
+            . ($toFile ? '' : "\nthe beginning:\n~~~\n" . mb_substr($text, 0, static::EXEC_RESULT_HEAD) . "…\n~~~");
     }
 
     protected function toolSearchDocs(Totum $Totum, array $args): string

@@ -67,6 +67,15 @@ class MCPFieldSettings
         return array_map(fn($s) => (string)($s['title'] ?? ''), array_filter($this->settings, fn($s) => ($s['type'] ?? null) === 'code'));
     }
 
+    /**
+     * All the settings of the panel (of all the types)
+     * @return array [name => setting]
+     */
+    public function all(): array
+    {
+        return $this->settings;
+    }
+
     public function checkType(string $type): void
     {
         if (!key_exists($type, $this->types())) {
