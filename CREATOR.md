@@ -6,8 +6,9 @@ over MCP — `read_docs {"setting": …}` / `{"field_type": …}` / `{"table_set
 
 The creator view gives the agent the admin layer of Totum: the navigation tree, tables and fields. The structure of Totum is the data of
 the system tables `tree`, `tables`, `tables_fields` — the agent changes it with the usual tools (`insert_row` + `add_row`, `edit`,
-`edit_panel`, `delete_rows`) like the creator does it with the panels of web. The creator view adds instructions, the tool
-`get_field_settings`, the section `## Creator view` of `get_table_schema` and the short form of the field settings (`data_src`).
+`edit_panel`, `delete_rows`) like the creator does it with the panels of web. The creator view adds instructions, the tools
+`get_field_settings`, `search_codes`, `search_settings`, `role_usage`, `exec_code`, the section `## Creator view` of `get_table_schema` and the short form of the field settings (`data_src`).
+The structure is read with these tools — the agent does not need to read the database.
 
 ## Before development — required reading
 > **ATTENTION: the most common error is not using `~`.** Every time you write or change a Totum code, check the lines that are called
@@ -164,6 +165,15 @@ Errors (nothing is saved): unknown setting / not of the type / not for this cate
 - `get_field_settings` (creator view): `{"table": …, "field": …}` or `{"id": <row of tables_fields>}` — the current settings; `{"table": …, "type": …, "category": …}` — the defaults of a new field;
   a field + `type` — the settings after the change of the type (not saved). Answer: types, how to write, table `| setting | title | kind | state | value | default | parent | values |`,
   state `on` / `off` / `hidden (<parent> off | not in the panel of this field)`.
+- several fields in one table (`MCPSettingsSearch::fieldsAnswer`): `{"ids": [<rows of tables_fields>]}` (any tables and versions) or `{"table": …, "fields": "*" | [names]}`
+  (filters `field_type`, `field_category`; calcs — the default version, `versions: true` — all; `offset` / `limit`, default 100, max 500):
+  ```
+  | id | field | category | type | webRoles | editRoles | hidden |
+  | 279 | users.fl_hide_tehn «Скрыть…» | filter | listRow | ["1"] | hidden | — |
+  | 282 | users.login «Логин» | column | unic | off: ["1"] | off: ["1"] | false |
+  ```
+  `settings` — a column per setting: the value when it works (checkbox — `true` / `false`), `off` (`: the kept value`), `hidden` (the parent is off), `—` (not in the panel of the field);
+  without `settings` — one column of the settings that work: `width: 60; showInWeb; editable; webRoles: ["1"]; codeAction: (4 lines)` (checkbox — its name, a multi-line code — the number of lines).
 - `get_value` of `data_src` — the settings that work in the order of the panel (multi-line codes in `~~~` blocks: totum codes contain ``` themselves).
 - cells of `data_src` (insert row / panel cards) — `number · 25 settings on · codes: code` (`MCPFieldSettings::summary`); read_table rows show the text of web (`Settings field`).
 - `get_table_schema` (creator view) — `## Creator view`: the row of the table in `tables` (type, branch / cycles table, sort, actual, version of calcs, codes of the table),
@@ -250,6 +260,9 @@ Implementation:
   so `c` / `a` logs have no formatting of the answer.
 - `exec_code`: `CalculateAction::execAction('exec_code', row, row, tbl, tbl, table, 'exec', vars)`, always with `debug` (default `true`); a row is loaded with `loadFilteredRows`.
 - Windows / insert rows / panels opened in a rolled back call do not live (their hashes are rolled back too).
+- The result of `exec_code`: up to 5000 chars — in the answer; longer or `result_file: true` — the whole result in a file (a list / object — pretty JSON `.json`, else `.txt`):
+  stdio — `saved to <path>` in the folder of the agent (`MCPFiles::deliverContent`), HTTP — a curl link; the answer keeps the first 2000 chars. The link is a row of `_mcp_file_links`:
+  it is made after the end of the transaction (`MCPTools::deferAnswer` / `afterTransaction`, after a rollback — with a clean config), otherwise the rollback of debug would drop it.
 
 ## Search in codes (search_codes)
 A grep through all the codes of the schema (creator view, read-only, `MCPCodeSearch`): who uses a table / a field / a function, where the external calls are.
@@ -292,6 +305,53 @@ open: get_value {"table":"tables_fields","field":"data_src","id":530} · setting
 - `open` — the tool call that shows the whole code; at most 20 matching lines per code, long lines (> 300) are cut around the match.
 - Static text search: a code built at run time (`exec(code: $var)`, `exec(code: 'other_field')`, `$#ntn` — the current table) is not found by the name of its target —
   search the names of the fields / variables too; a call `specName(…)` of a custom function hides its external calls — they are in the data of `ttm__custom_functions`.
+
+## Search in settings (search_settings)
+The settings of the structure without reading the database (creator view, read-only, `MCPSettingsSearch`): one tool for two scopes.
+```json
+{"name": "search_settings", "arguments": {"setting": "*", "op": "contains", "value": "12"}}
+{"name": "search_settings", "arguments": {"scope": "fields", "field_type": "button", "setting": "pressableOnOnlyRead", "op": "off"}}
+{"name": "search_settings", "arguments": {"scope": "tables", "setting": "cycles_access_type", "value": "4", "show": ["type"]}}
+{"name": "search_settings", "arguments": {"scope": "tables", "setting": "pagination", "value": "0/0", "category": "B2M"}}
+{"name": "search_settings", "arguments": {"setting": "webRoles", "op": "contains", "value": ["4", "12"], "table": "b2m___sku", "show": ["editRoles"]}}
+```
+| arg | meaning |
+|---|---|
+| `scope` | `tables` — the columns of the rows of `tables` (rights `edit_roles`, `read_roles`, `insert_roles`, `delete_roles`, `csv_roles`…, `type`, `actual`, `cycles_access_type`, `pagination`, `order_field`, codes…; not buttons); `fields` — the settings of `data_src` of `tables_fields` (+ `type`) with the states of `get_field_settings`; default both (with `field_type` / `field_category` / `field` — `fields`) |
+| `setting` | a name, a list of names or `*` — all; a name of one scope is searched only there; unknown in all the scopes — error with the lists of the names |
+| `op` | `=` / `!=` — lists: the same items in any order, texts: case-insensitive, numbers: by value; `contains` / `not_contains` — lists only: all the items of `value` (one or a list) are in it / none; `like` — texts (items of a list): `%` — any text, without `%` — a part; `on` / `off` — works or not (fields: state `on` and a checkbox checked; tables: not empty and not `false`); `empty` / `not_empty` — `null`, `""`, `[]`. Default `=` with `value`, `on` without |
+| `value` | a string / number / `true` / `false` / a list; ids of roles — `"12"` or `12` |
+| `off` | fields: also the settings that do not work — switched off (`off`) or hidden by their parent (`hidden`), kept in data_src; without it the answer counts them (`also N match(es)…`). A setting not in data_src (only the default of the panel) is not matched by value; `on` / `off` see all |
+| `show` | settings / columns shown after `\|` of every found row (fields: the value when it works, `off: <kept value>`, `hidden`, `—` not in the panel) |
+| `table`, `category`, `table_type` | only these tables (id / name / a list), categories (id or title of `table_categories`), types; both scopes |
+| `field_type`, `field_category`, `field` | fields: only of these types, categories (`param`, `filter`, `column`, `footer`), names |
+| `versions` | fields: also the not default versions of calcs tables (default — the default version; the answer counts the others) |
+| `offset` / `limit` | paging by rows (default 100, max 1000) |
+
+Answer — a line per row of `tables` / `tables_fields` with all its matching settings (order: tables by name; fields like `search_codes`):
+```
+# Settings search · * contains "12" · scope tables, fields · 3 row(s): tables 1, fields 2
+also 40 match(es) in switched-off / hidden settings of fields (kept in data_src, do not work) — off: true shows them
+lines: scope · id table[.field (category type)] · setting [state] · value …
+
+tables · 170 b2m___payment_history · edit_roles · ["1","4","12"]
+fields · 2747 b2m___sku.can_be_ordered (column checkbox) · webRoles on · ["1","4","5","12"]
+fields · 2801 b2m___sku.do_order (column button) · pressableOnOnlyRead off
+```
+States of fields: `on` — works, `off` — switched off, `hidden` — its parent is off (does not work); a checkbox — `on` / `off` (its value), no value. Lists longer than 8 — `["1","4",…]`,
+multi-line codes — the first line + `(N lines)`. `fields by table` — when more than 20 fields are found.
+
+## Where a role is used (role_usage)
+`role_usage {"role": 12}` (id or title) — a ready summary over `search_settings` + `search_codes`:
+- `## Row of the role in roles` — its not empty settings: `tables` / `tables_read` (the tables of the role, the same as `edit_roles` / `read_roles` of the tables), `tree_off`, `one_cycle_tables`, `favorite`… (≤ 15 items — with names);
+- `## Tables` — the columns `*_roles` of `tables` that contain the role;
+- `## Fields` — `Totum::FIELD_ROLES_PARAMS` (`webRoles`, `editRoles`, `addRoles`, `logRoles`, `xmlRoles`, `xmlEditRoles`, `removeVersionsRoles`) that work and contain the role;
+  the fields that have it only in switched-off / hidden settings are counted with the call that shows them (web keeps the values of switched-off settings — there are many);
+- `## Branches of the tree` (`roles` of `tree`), `## Users` (`roles` of `users`, `(off)` — switched off);
+- `## Codes` — codes of all the scopes of `search_codes` (switched-off too) that check the roles (`$#nr`, `userInRoles`) and have the number of the role anywhere
+  (`MCPCodeSearch::roleCodes`: `require` — patterns of the whole code; a list of roles may be on another line), up to 3 lines per code: lines with the check and the number first.
+  The number may be not the role; a list of roles in a variable / another field is not found — `search_codes {"q": "$#nr"}`.
+Sections are cut at 300 lines with the call of the rest.
 
 ## Testing an unknown system
 The agent did not write the system and does not know what a change does. Order: map the codes with `search_codes` / `get_table_schema`, then reproduce with `debug` (rolled back),
@@ -364,6 +424,9 @@ for real external actions. Not undone by the rollback anyway: sequences of ids (
 - `MCPCodeSearch` — `search_codes`: the rows of `tables` / `tables_fields` / `calcstable_versions` are read by models (all the schema, the creator has all rights), the data — `getModel(<table>)`
   for every column with `textType` totum, params — from `header` of the row of `tables`; matched by lines in PHP (`pattern`: `\x01` delimiters, ё/е, word — `(?<![\p{L}\p{N}_])`).
   Sort keys of all the scopes have the same length (PHP compares arrays by count first). `get_field_settings` / `search_codes` are not blocked by `checkOneCycle` (structure, not the data of the cycle).
+- `MCPSettingsSearch` — `search_settings`, `role_usage`, `get_field_settings` of several fields: the rows of `tables` (`*`, the values of `{"v": …}` of the columns of the field list of `tables`),
+  `tables_fields` (data_src), `calcstable_versions`, `roles`, `tree`, `users` are read by models; the states of the fields — `MCPFieldSettings::states` (+ `type`), `all` — the names of all the settings.
+  `MCPCodeSearch::collect` — the codes that match (search_codes and `roleCodes`). `search_settings` / `role_usage` are not blocked by `checkOneCycle`.
 - `MCPActionsTrait::mcpItemRow` — the row of a write (row / insert row / panel / params); `mcpInitTableData` — a new calcs table has no data in a cycle until it is opened:
   `get_table_schema` calculates it like the opening of the page (before — `array_merge(): Argument #2 must be of type array`).
 - `mcpResetSelectViewLists` — only `select` fields (tree has no cache of the view list; before — an error in insert rows of tables with tree fields, e.g. `tree`).
@@ -388,5 +451,13 @@ for real external actions. Not undone by the rollback anyway: sequences of ids (
   `word` (`status` ≠ `status_id`), `regex` (`table:\\s*'crons'`; `"("` — error), `table` of a calcs table (`version v1 (default)`), `in: ["data"]` (rows titled by name / function_name),
   `settings` + `off` (the count of switched-off codes), `context`, `offset` beyond the end, errors of `in` / `settings` / without `q` and `external`; without `--creator` — unknown tool.
   Unit (reflection, `newInstanceWithoutConstructor`): `pattern` + `matchLines` (ё/е, word, empty codes `=:` / `f1=: `), `linesText` (context, `…` gaps, a line > 300 cut around the match).
+- search_settings: `{"setting":"*","op":"contains","value":"1"}` (tables with `edit_roles`, fields `webRoles on`, the count of switched-off), `off: true` + `show`
+  (`off: ["1"]`, `hidden`), `{"field_type":"button","setting":"pressableOnOnlyRead","op":"off"}` (scope fields by the filter), `{"scope":"tables","setting":"pagination","value":"0/0"}`,
+  `cycles_access_type` `not_empty`, `like` (a part / `%`), `category` by title, `table` as a list + `versions`, `offset` beyond the end; errors: an unknown setting (lists of names),
+  `op` without `value`, `scope`, `category`, `show: "*"`, a setting of tables with `field_type`; without `--creator` — unknown tool.
+- role_usage: `{"role": 1}` / by title (all the sections, the fields that work + the count of the switched-off), an unknown role (the list of roles).
+- get_field_settings: `{"table":"users","fields":"*","settings":[…],"limit":6}` (columns, paging), `{"ids":[…, 99999],"field_category":"column"}` (not found), without `settings`.
+- exec_code: a short result inline, `selectRowList` of `tables_fields` (> 5000 chars: `.json` in the folder of the agent + the beginning), `result_file: true`;
+  HTTP: a harness `MCPServer(…, 'https://example.test', true)` — the curl link, `MCPFiles::linkData` of its token after the rollback of debug returns the file.
 - The testing flow of "Testing an unknown system": `add_row` with `data` + `debug` (rolled back, no row after), `exec_code` with `a1=:` / `a2=:` / `a3=:` (the state of the last section),
   `exec_code` of a cron row `=: exec(code: #code)`, `setFormat` in `exec_code` — error (formats are not in action codes).

@@ -33,6 +33,8 @@ class MCPCodeSearch
     protected int $context = 0;
     /** @var array id => row of tables */
     protected array $tables = [];
+    /** @var string[] PCRE that the whole code must match too (role_usage: a check of roles and the number of the role) */
+    protected array $require = [];
 
     public function __construct(protected Totum $Totum, protected MCPFieldSettings $Settings)
     {
@@ -53,29 +55,66 @@ class MCPCodeSearch
         if (!$in || ($unknown = array_diff($in, static::IN))) {
             throw new errorException('in: ' . implode(', ', $unknown ?? []) . ' — the scopes are ' . implode(', ', static::IN));
         }
-        $codeSettings = array_keys($this->Settings->codeSettings());
         $settings = $args['settings'] ?? [];
         $settings = is_array($settings) ? $settings : [$settings];
-        if ($unknown = array_diff($settings, $codeSettings, Totum::TABLE_CODE_PARAMS)) {
-            throw new errorException('settings: ' . implode(', ', $unknown) . ' are not codes. Codes of fields: ' . implode(', ', $codeSettings)
+        if ($unknown = array_diff($settings, array_keys($this->Settings->codeSettings()), Totum::TABLE_CODE_PARAMS)) {
+            throw new errorException('settings: ' . implode(', ', $unknown) . ' are not codes. Codes of fields: ' . implode(', ', array_keys($this->Settings->codeSettings()))
                 . '; codes of tables: ' . implode(', ', Totum::TABLE_CODE_PARAMS));
         }
         $this->context = min(max((int)($args['context'] ?? 0), 0), static::MAX_CONTEXT);
         $limit = min(max((int)($args['limit'] ?? 0) ?: static::DEFAULT_LIMIT, 1), static::MAX_LIMIT);
         $offset = max((int)($args['offset'] ?? 0), 0);
-        $withOff = !empty($args['off']);
 
-        foreach ($this->Totum->getModel('tables')->getAll(['is_del' => false],
-            'id, name, title, type, main_field, header, ' . implode(', ', Totum::TABLE_CODE_PARAMS)) as $row) {
-            $this->tables[(int)$row['id']] = $row;
-        }
+        $this->loadTables();
         $only = null;
         if (isset($args['table']) && $args['table'] !== '') {
             $tableRow = $this->Totum->getTableRow(ctype_digit((string)$args['table']) ? (int)$args['table'] : (string)$args['table'])
                 ?: throw new errorException('Table ' . $args['table'] . ' is not found');
             $only = (int)$tableRow['id'];
         }
+        [$found, $off] = $this->collect($in, $settings, $only, !empty($args['off']));
 
+        return $this->answer($q, $in, $settings, $only, $found, $off, $offset, $limit);
+    }
+
+    /**
+     * role_usage: the codes that check the roles of the user ($#nr, userInRoles) and have the number of the role somewhere in the code
+     * (a list of roles may be on another line than $#nr); switched-off codes too (marked OFF)
+     * @return array codes {table, title, open, on, code, hits} in the order of search_codes
+     */
+    public function roleCodes(int $role): array
+    {
+        [$check, $number] = static::rolePatterns($role);
+        $this->regex = "\x01(?:" . $check . ')|' . $number . "\x01iu";
+        $this->require = ["\x01" . $check . "\x01i", "\x01" . $number . "\x01u"];
+        $this->loadTables();
+        return $this->collect(static::IN, [], null, true)[0];
+    }
+
+    /**
+     * PCRE bodies (without delimiters) of role_usage: [a check of the roles of the user, the number of the role]
+     */
+    public static function rolePatterns(int $role): array
+    {
+        return ['\$#nr(?![a-z])|userInRoles', '(?<![\p{L}\p{N}_.])' . $role . '(?![\p{L}\p{N}_.])'];
+    }
+
+    protected function loadTables(): void
+    {
+        if (!$this->tables) {
+            foreach ($this->Totum->getModel('tables')->getAll(['is_del' => false],
+                'id, name, title, type, main_field, header, ' . implode(', ', Totum::TABLE_CODE_PARAMS)) as $row) {
+                $this->tables[(int)$row['id']] = $row;
+            }
+        }
+    }
+
+    /**
+     * The codes of the scopes that match, sorted
+     * @return array [codes {table, title, open, on, code, sort, hits}, count of the switched-off codes that match (not in the list without $withOff)]
+     */
+    protected function collect(array $in, array $settings, ?int $only, bool $withOff): array
+    {
         $codes = [];
         if (in_array('tables', $in)) {
             $codes = array_merge($codes, $this->tableCodes($only, $settings));
@@ -86,7 +125,7 @@ class MCPCodeSearch
         }
         unset($fieldRow);
         if (in_array('fields', $in)) {
-            $codes = array_merge($codes, $this->fieldCodes($fieldRows, $only, $settings ?: $codeSettings));
+            $codes = array_merge($codes, $this->fieldCodes($fieldRows, $only, $settings ?: array_keys($this->Settings->codeSettings())));
         }
         if (in_array('data', $in) && !$settings) {
             $codes = array_merge($codes, $this->dataCodes($fieldRows, $only));
@@ -105,8 +144,7 @@ class MCPCodeSearch
             $found[] = $code + ['hits' => $hits];
         }
         usort($found, fn($a, $b) => $a['sort'] <=> $b['sort']);
-
-        return $this->answer($q, $in, $settings, $only, $found, $off, $offset, $limit);
+        return [$found, $off];
     }
 
     /**
@@ -133,6 +171,11 @@ class MCPCodeSearch
         /* an empty code «=:» / «= : » / «f1=:» */
         if (!preg_match('/^\s*[a-z0-9_]*\s*=\s*:\s*\S/mu', $code)) {
             return null;
+        }
+        foreach ($this->require as $pattern) {
+            if (!preg_match($pattern, $code)) {
+                return null;
+            }
         }
         $lines = preg_split('/\R/u', $code);
         $pattern = $this->regex;

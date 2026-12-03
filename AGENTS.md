@@ -21,7 +21,8 @@ CLI: `php bin/totum <command>` (Symfony Console), schemas: `php bin/totum schema
 - stdio: `php bin/totum mcp --user=<login|email> [-s schema] [--creator=true]`.
 - Creator view (`--creator=true` / HTTP header `TTM-Creator: true`, users with the role Creator only) — see [CREATOR.md](CREATOR.md).
   It also has the debug of calls: parameter `debug` (calculation log, rollback, dry run of external actions — `totum\common\DryRun`) and the tool `exec_code`,
-  the search through all the codes `search_codes` (`MCPCodeSearch`) and the method of testing a system the agent does not know (CREATOR.md "Testing an unknown system").
+  the search through all the codes `search_codes` (`MCPCodeSearch`), the search through the settings of tables and fields `search_settings` and `role_usage`
+  (`MCPSettingsSearch`) and the method of testing a system the agent does not know (CREATOR.md "Testing an unknown system").
 - Output of tools is markdown only (see MCPMarkdown).
 
 ## Working with MCP

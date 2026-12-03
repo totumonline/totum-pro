@@ -28,6 +28,11 @@ CREATOR VIEW (admin layer). The structure of Totum is data of system tables, cha
 - search_codes — grep through all the codes: fields (code, codeAction, codeSelect, format…), tables (default_action, row_format…), data (crons, notification_codes, ttm__custom_functions…):
   who uses a table — q "'orders'", a field — q "status" + word: true, a user function — q "specName" (they are rows of ttm__custom_functions: read_docs {"ref": "user-functions"};
   in their code all the parameters always exist — not passed = null, so var(default:) does not work for them: check on empty, if(condition: $#p = ""; then: <default>; else: $#p)), all external calls — external: true. Before changing or testing a code find who calls it and what it changes.
+- search_settings — the settings of the structure without reading tables / tables_fields: scope tables — the columns of the rows of tables (rights *_roles, type, actual, pagination, cycles_access_type…),
+  scope fields — the settings of data_src (webRoles, editRoles, hidden, pressableOnOnlyRead…) with the states on / off / hidden; op = != contains not_contains like on off empty not_empty;
+  filters table, category, table_type, field_type, field_category; show — settings next to the found rows. E.g. buttons not pressable on read: {"scope":"fields","field_type":"button","setting":"pressableOnOnlyRead","op":"off"}.
+  Where a role is used — role_usage {"role": 12} (role settings of tables and fields, the row in roles, tree, users, codes with $#nr / userInRoles).
+  Several fields at once — get_field_settings {"table": …, "fields": "*", "settings": ["webRoles", …]} or {"ids": […]}. A result of exec_code longer than 5000 chars goes to a file (result_file: true — always).
 - Testing a system you do not know: 1) get_table_schema (codes of the fields), search_codes — the entry points (actions on add/change/delete, buttons, crons, default_action) and who else writes the table;
   2) search_codes external: true — what leaves the system (mail, http…), mocks for them; 3) reproduce the action of the user with the same tool + debug (rolled back), read the log and "Errors in the log";
   4) check the results in the same run (exec_code: the action, then selects — after the rollback nothing is left); a new code — exec_code with its text before saving it. Details: CREATOR.md "Testing an unknown system".
@@ -170,6 +175,9 @@ TXT;
 
     public function fieldSettingsAnswer(array $args): string
     {
+        if (!empty($args['ids']) || (isset($args['fields']) && $args['fields'] !== '' && $args['fields'] !== [])) {
+            return (new MCPSettingsSearch($this->Totum, $this->fieldSettings()))->fieldsAnswer($args);
+        }
         $Settings = $this->fieldSettings();
         $field = !empty($args['id']) || (!empty($args['table']) && !empty($args['field'])) ? $this->fieldRow($args) : null;
         $tableRow = $field
