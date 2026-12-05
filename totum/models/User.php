@@ -92,7 +92,7 @@ class User extends Model
 (
     select id, boss_id
     from users__v
-    where boss_id=' . $id . '
+    where boss_id=' . (int)$id . '
 
     UNION
       SELECT users__v.id, users__v.boss_id from users__v

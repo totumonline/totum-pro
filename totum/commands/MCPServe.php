@@ -14,6 +14,8 @@ use totum\moduls\MCP\MCPServer;
 /**
  * MCP server over stdio: one JSON-RPC message per line in STDIN, answers per line in STDOUT.
  * Shell access = root access, so only login/email of the agent user is required (no password).
+ * Works from the folder http of totum like web (php-fpm): relative paths of codes (execSSH "cat ../interfaces/...")
+ * do not depend on the folder from which the server was started.
  */
 class MCPServe extends Command
 {
@@ -38,6 +40,14 @@ class MCPServe extends Command
         }
 
         $Conf = new Conf();
+
+        /* The working folder as web: codes use relative paths from http */
+        $httpDir = $Conf->getBaseDir() . 'http';
+        if (!is_dir($httpDir) || !chdir($httpDir)) {
+            fwrite(STDERR, 'ERROR: can not change working folder to ' . $httpDir . PHP_EOL);
+            return 1;
+        }
+
         if (is_callable([$Conf, 'setHostSchema']) && $input->hasOption('schema')) {
             $schema = $input->getOption('schema');
             if (!$schema && is_callable([$Conf, 'getSchemas']) && count($schemas = array_unique(array_values($Conf->getSchemas()))) === 1) {
