@@ -179,7 +179,7 @@ class JsonController extends Controller
                 if (!is_array($where) || count(array_intersect_key(
                         $where,
                         ['field' => 1, 'operator' => '', 'value' => '']
-                    )) !== 3) {
+                    )) !== 3 || !is_string($where['field']) || !is_string($where['operator'])) {
                     $this->throwError(9);
                 }
                 $params['where'][] = $where;
@@ -330,7 +330,7 @@ class JsonController extends Controller
                     if (!is_array($_where) || count(array_intersect_key(
                             $_where,
                             array_flip(['field', 'operator', 'value'])
-                        )) !== 3) {
+                        )) !== 3 || !is_string($_where['field']) || !is_string($_where['operator'])) {
                         static::throwError(13);
                     }
                     $where[] = $_where;

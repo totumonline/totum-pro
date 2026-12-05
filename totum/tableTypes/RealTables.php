@@ -1653,6 +1653,11 @@ abstract class RealTables extends aTable
 
     protected function processFieldWhere($fieldName, string $operator, mixed $value): array
     {
+        /*The operator gets into the SQL text as is — only the known ones*/
+        if (!in_array($operator, ['=', '==', '!=', '!==', '<', '>', '<=', '>='], true)) {
+            throw new errorException($this->translate('Unknown operator [[%s]].', $operator));
+        }
+
         if ((array)$value === ['*ALL*']) {
             return [[], []];
         }

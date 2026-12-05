@@ -193,6 +193,14 @@ abstract class aTable
     }
 
     /**
+     * The values the server keeps for the insert form
+     */
+    public function getInsertRowSetData(): ?array
+    {
+        return $this->insertRowSetData;
+    }
+
+    /**
      * @return string|void
      */
     public function getInsertRowHash()

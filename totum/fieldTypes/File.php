@@ -279,6 +279,20 @@ class File extends Field
         }
     }
 
+    /**
+     * ext of a file coming now gets into its name on the disk and into the codes of solutions: only [a-z0-9]{1,10}, not executable
+     */
+    protected function checkExt(mixed $ext): string
+    {
+        if (!is_string($ext) || !preg_match('/^[a-z0-9]{1,10}\z/', $ext)) {
+            throw new criticalErrorException($this->translate('The file must have an extension.'));
+        }
+        if (in_array($ext, ['php', 'phtml'], true)) {
+            throw new criticalErrorException($this->translate('Restricted to add executable files to the server.'));
+        }
+        return $ext;
+    }
+
     protected function _getFprefix($rowId = null): string
     {
         return $this->table->getTableRow()['id'] . '_' //Таблица
@@ -302,6 +316,62 @@ class File extends Field
             }
         }
         return $filteredFiles;
+    }
+
+    /**
+     * A value from the client (any channel but inner) keeps only the files the field already has, with their ext:
+     * a file of another field gets here only from the server — codes, duplication of a row (channel inner),
+     * the values the server keeps for the insert form (channel webInsertRow)
+     */
+    protected function checkClientFiles(mixed $val, mixed $serverVal): mixed
+    {
+        $serverFiles = [];
+        foreach (is_array($serverVal) ? $serverVal : [] as $file) {
+            if (is_array($file) && is_string($file['file'] ?? null)) {
+                $serverFiles[$file['file']] = $file;
+            }
+        }
+        $check = function ($file) use ($serverFiles) {
+            if (is_array($file) && !empty($file['file'])) {
+                if (!is_string($file['file']) || !key_exists($file['file'], $serverFiles)) {
+                    throw new criticalErrorException($this->translate('The data format is not correct for the File field.'));
+                }
+                $file['ext'] = $serverFiles[$file['file']]['ext'] ?? '';
+            }
+            return $file;
+        };
+
+        if (is_object($val)) {
+            if (property_exists($val, 'val')) {
+                $val->val = $check($val->val);
+            }
+        } elseif (is_array($val)) {
+            $val = array_map($check, $val);
+        }
+        return $val;
+    }
+
+    public function add($channel, $inNewVal, $row = [], $oldTbl = [], $tbl = [], $isCheck = false, $vars = [])
+    {
+        if (!in_array($channel, ['inner', 'webInsertRow'], true)) {
+            $inNewVal = $this->checkClientFiles($inNewVal,
+                $this->table->getInsertRowSetData()[$this->data['name']] ?? null);
+        }
+        return parent::add($channel, $inNewVal, $row, $oldTbl, $tbl, $isCheck, $vars);
+    }
+
+    public function modify($channel, $changeFlag, $newVal, $oldRow, $row = [], $oldTbl = [], $tbl = [], $isCheck = false)
+    {
+        if ($channel !== 'inner' && $changeFlag == static::CHANGED_FLAGS['changed']) {
+            $oldFiles = $oldRow[$this->data['name']]['v'] ?? null;
+            /*FileVersioned wraps the value with the channel*/
+            if (is_object($newVal) && property_exists($newVal, 'value')) {
+                $newVal->value = $this->checkClientFiles($newVal->value, $oldFiles);
+            } else {
+                $newVal = $this->checkClientFiles($newVal, $oldFiles);
+            }
+        }
+        return parent::modify($channel, $changeFlag, $newVal, $oldRow, $row, $oldTbl, $tbl, $isCheck);
     }
 
     protected function modifyValue($modifyVal, $oldVal, $isCheck, $row)
@@ -486,15 +556,7 @@ class File extends Field
                     }
 
 
-                    if (empty($file['ext'])) {
-                        throw new criticalErrorException($this->translate('The file must have an extension.'));
-                    }
-                    if (in_array(
-                        $file['ext'],
-                        ['php', 'phtml']
-                    )) {
-                        throw new criticalErrorException($this->translate('Restricted to add executable files to the server.'));
-                    }
+                    $file['ext'] = $this->checkExt($file['ext']);
 
                     if ($file['ext'] === 'jpeg') {
                         $file['ext'] = 'jpg';
@@ -623,8 +685,19 @@ class File extends Field
         );
     }
 
+    /**
+     * The name of a file goes up from the folder of the files: a segment ".."
+     */
+    public static function isPathWithParentDir(mixed $fname): bool
+    {
+        return is_string($fname) && preg_match('~(?:^|/)\.\.(?:/|$)~', $fname) === 1;
+    }
+
     public static function getContent($fname, Conf $Config, $withMime = false, bool|null $isSecure = false): bool|string|null|array
     {
+        if (static::isPathWithParentDir($fname)) {
+            return null;
+        }
         $filepath = static::getFilePath($fname, $Config, fileData: $isSecure ? true : null);
         if (key_exists($filepath, static::$transactionCommits)) {
             $filepath = static::$transactionCommits[$filepath];
