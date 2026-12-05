@@ -31,6 +31,7 @@ class ES implements LangInterface
   'Field [[%s]] of table [[%s]] in row with id [[%s]] contains non-numeric data' => 'El campo [[%s]] de la tabla [[%s]] en la fila con id [[%s]] contiene información no numérica',
   'Scheme source not defined.' => 'Fuente de esquema no definida.',
   'Fill in the parameter [[%s]].' => 'Complete el parámetro [[%s]].',
+  'Fill in the SMTP settings in the schema or in Conf.php.' => 'Complete la configuración SMTP en el esquema o en Conf.php.',
   'Parametr [[%s]] is required.' => 'El parámetro [[%s]] es obligatorio.',
   'Each button must contain [[%s]].' => 'Cada botón debe contener [[%s]].',
   'The parameter [[%s]] should be of type row/list.' => 'El parámetro [[%s]] debe ser de tipo row/list.',
