@@ -4,6 +4,7 @@
 namespace totum\common\configs;
 
 use PHPMailer\PHPMailer\PHPMailer;
+use totum\common\errorException;
 
 trait WithPhpMailerTrait
 {
@@ -30,6 +31,11 @@ trait WithPhpMailerTrait
             return;
         }
 
+        $smtpData = $this->getSettings('custom_smtp_setings_for_schema');
+        if (empty($smtpData) || !is_array($smtpData)) {
+            throw new errorException($this->translate('Fill in the SMTP settings in the schema or in Conf.php.'));
+        }
+
         list($body, $attachments) = $this->mailBodyAttachments($body, $attachments);
 
         try {
@@ -41,25 +47,20 @@ trait WithPhpMailerTrait
             $mail->CharSet = 'utf-8';
 
 
-            if (($smtpData = $this->getSettings('custom_smtp_setings_for_schema')) && is_array($smtpData)) {
-                $mail->isSMTP();
-                $mail->Host = $smtpData['host'] ?? '';
-                $mail->Port = $smtpData['port'] ?? '';
+            $mail->isSMTP();
+            $mail->Host = $smtpData['host'] ?? '';
+            $mail->Port = $smtpData['port'] ?? '';
 
-                if ($mail->SMTPAuth = !empty($smtpData['login'])) {
-                    $mail->Username = $smtpData['login'];
-                    $mail->Password = $smtpData['password'] ?? $smtpData['pass'] ?? '';
+            if ($mail->SMTPAuth = !empty($smtpData['login'])) {
+                $mail->Username = $smtpData['login'];
+                $mail->Password = $smtpData['password'] ?? $smtpData['pass'] ?? '';
+            }
+
+            foreach ($smtpData as $k=>$v){
+                if (str_starts_with($k, 'mail_')){
+                    $param = substr($k, 5);
+                    $mail->$param = $v;
                 }
-
-                foreach ($smtpData as $k=>$v){
-                    if (str_starts_with($k, 'mail_')){
-                        $param = substr($k, 5);
-                        $mail->$param = $v;
-                    }
-                }
-
-            } else {
-                $mail->isSendmail();
             }
 
 
