@@ -87,6 +87,30 @@ class FileVersioned extends File
         array_map("unlink", glob("{$fullFileName}__V*"));
     }
 
+    /**
+     * ext of a versioned file follows its name: a new name from the client must have a correct one
+     */
+    protected function checkClientFiles(mixed $val, mixed $serverVal): mixed
+    {
+        $val = parent::checkClientFiles($val, $serverVal);
+
+        $serverNames = [];
+        foreach (is_array($serverVal) ? $serverVal : [] as $file) {
+            if (is_array($file) && is_string($file['file'] ?? null)) {
+                $serverNames[$file['file']] = $file['name'] ?? null;
+            }
+        }
+        foreach (is_array($val) ? $val : [] as $file) {
+            if (is_array($file) && !empty($file['file']) && key_exists('name', $file)
+                && $file['name'] !== $serverNames[$file['file']]) {
+                $this->checkExt(is_string($file['name'])
+                    ? preg_replace('/^.*\.([a-z0-9]{1,10})$/', '$1', strtolower($file['name']))
+                    : null);
+            }
+        }
+        return $val;
+    }
+
     public function modify($channel, $changeFlag, $newVal, $oldRow, $row = [], $oldTbl = [], $tbl = [], $isCheck = false)
     {
         if ($changeFlag == self::CHANGED_FLAGS['changed']) {
@@ -393,13 +417,12 @@ class FileVersioned extends File
 
                 $file['ext'] = preg_replace('/^.*\.([a-z0-9]{1,10})$/', '$1', strtolower($file['name']));
 
-                if (empty($file['ext'])) {
+                if (!empty($file['tmpfile'])) {
+                    /*a new file or a new version*/
+                    $file['ext'] = $this->checkExt($file['ext']);
+                } elseif (empty($file['ext'])) {
                     throw new criticalErrorException($this->translate('The file must have an extension.'));
-                }
-                if (in_array(
-                    $file['ext'],
-                    ['php', 'phtml']
-                )) {
+                } elseif (in_array($file['ext'], ['php', 'phtml'])) {
                     throw new criticalErrorException($this->translate('Restricted to add executable files to the server.'));
                 }
 

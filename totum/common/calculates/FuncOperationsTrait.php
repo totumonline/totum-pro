@@ -242,6 +242,10 @@ trait FuncOperationsTrait
         }
         $this->__checkNotArrayParams($params, ['file']);
 
+        if (File::isPathWithParentDir($params['file'])) {
+            throw new errorException($this->translate('The file path is not formed correctly.'));
+        }
+
         $isSecure = null;
         if (!empty($params['secure']) && ($params['secure'] === 'true' || $params['secure']===true)){
             $isSecure= true;
