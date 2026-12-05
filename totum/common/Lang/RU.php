@@ -31,6 +31,7 @@ class RU implements LangInterface
   'Field [[%s]] of table [[%s]] in row with id [[%s]] contains non-numeric data' => 'Поле [[%s]] таблицы [[%s]] в строке с id [[%s]] содержит нечисловую информацию',
   'Scheme source not defined.' => 'Не определен источник схемы.',
   'Fill in the parameter [[%s]].' => 'Заполните параметр [[%s]].',
+  'Fill in the SMTP settings in the schema or in Conf.php.' => 'Заполните SMTP-настройки в схеме или в Conf.php.',
   'Parametr [[%s]] is required.' => 'Параметр [[%s]] обязателен.',
   'Each button must contain [[%s]].' => 'Каждая кнопка должна содержать [[%s]].',
   'The parameter [[%s]] should be of type row/list.' => 'Параметр [[%s]] должен быть типа row/list.',

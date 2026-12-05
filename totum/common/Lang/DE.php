@@ -31,6 +31,7 @@ class DE implements LangInterface
   'Field [[%s]] of table [[%s]] in row with id [[%s]] contains non-numeric data' => 'Feld [[%s]] der Tabelle [[%s]] in der Zeile mit ID [[%s]] enthält nicht-numerische Informationen',
   'Scheme source not defined.' => 'Schemaquelle nicht definiert.',
   'Fill in the parameter [[%s]].' => 'Füllen Sie den Parameter [[%s]] aus.',
+  'Fill in the SMTP settings in the schema or in Conf.php.' => 'Füllen Sie die SMTP-Einstellungen im Schema oder in Conf.php aus.',
   'Parametr [[%s]] is required.' => 'Parameter [[%s]] ist erforderlich.',
   'Each button must contain [[%s]].' => 'Jede Taste muss [[%s]] enthalten.',
   'The parameter [[%s]] should be of type row/list.' => 'Parameter [[%s]] muss vom Typ row/list sein.',
