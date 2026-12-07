@@ -24,6 +24,7 @@ CLI: `php bin/totum <command>` (Symfony Console), schemas: `php bin/totum schema
   the search through all the codes `search_codes` (`MCPCodeSearch`), the search through the settings of tables and fields `search_settings` and `role_usage`
   (`MCPSettingsSearch`) and the method of testing a system the agent does not know (CREATOR.md "Testing an unknown system").
 - Output of tools is markdown only (see MCPMarkdown).
+- One `tools/call` at a time for an account (`MCPCallLock`, in `MCPServer::callTool` — HTTP and stdio together): parallel calls wait in a queue of 5, the rest are rejected, see "One request at a time".
 
 ## Working with MCP
 
@@ -51,6 +52,27 @@ echo '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_table
 {"mcpServers": {"totum": {"command": "php", "args": ["/home/totum/totum-pro/bin/totum", "mcp", "--user=agent"]}}}
 ```
 Protocol methods: `initialize`, `ping`, `tools/list`, `tools/call`. Below only `arguments` of `tools/call` are shown.
+
+### One request at a time
+Parallel requests of one account (a script with 5–20 concurrent calls, parallel tool calls of a client) kill the performance of the database,
+so an account (the user of the agent, by its login) executes one `tools/call` at a time — over all its connections, HTTP and stdio.
+Calls sent while another one is running wait in a queue of 5 places (`MCPCallLock::QUEUE`) and are executed one by one in the order of coming;
+a call for which there is no place, or which waited longer than 10 sec (`MCPCallLock::WAIT`), is not executed:
+```
+ERROR: Too many parallel requests — one request at a time for an account, and 5 more are already waiting in the queue. The request read_table of this account (agent),
+started 2 sec ago, is still running. This request was NOT executed: send it again after the answers to the previous requests. …
+ERROR: Parallel requests are executed one at a time for an account: this request waited 10 sec in the queue and its turn has not come. …
+```
+(`isError: true`, HTTP 200). `initialize`, `ping`, `tools/list` and the links of files (`/MCP/file/`, `/MCP/upload/`) are not limited; a JSON-RPC batch is executed call by call.
+- The state is the global variable of the core `<login>_mcp_block` (`globVar`, table `_globvars` — out of the transactions), e.g. `agent_mcp_block`: `false` — free,
+  `{run: {id, tool, time, host, pid} | null, queue: [{id, tool, seen, host, pid}, …]}`. The check and the write go under `block` of the variable
+  (`MCPCallLock::acquire`), like the overlay control of crons (`crons.do_it_now`, branch `ttm__overlay_control`).
+- A waiting call reads the variable without the block every 0.2 sec and takes the block only for its turn (nothing runs and it is the first in the queue),
+  to confirm its place (`seen`, every 2 sec) and to leave the queue. It holds its php-fpm worker / process and its connections to the database — that is why the queue is short.
+- `MCPCallLock::release` (finally of the call + a shutdown function for fatal errors / the time limit) takes off only its own mark / place.
+- Marks left by killed processes are not trusted (`MCPCallLock::state`): `run` older than `Conf::$timeLimit` + 5 sec, a place not confirmed for 10 sec,
+  and any mark whose process `pid` of the same `host` does not exist (a stdio server killed in the middle of a call).
+  To take everything off by hand — `globVar(name: "<login>_mcp_block"; value: false)`.
 
 ### Workflow
 1. `list_tables` — which tables are available.

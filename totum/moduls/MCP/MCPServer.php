@@ -25,6 +25,9 @@ Calcs tables (type calcs) need `cycle` (cycle id = row id of its cycles table); 
 (section "## Cycle"). A cycle is added with add_row of the cycles table (no insert row) - the answer opens its first table.
 A cycles table with one cycle per user is opened by read_table into the cycle of the user (created if needed) - work in the tables of the cycle.
 Tmp tables return sess_hash in the header - pass it back.
+One request at a time for an account: tool calls sent in parallel are not faster - they wait in a short queue and are executed one by one,
+and the calls that do not fit into the queue are rejected and NOT executed (`ERROR: Too many parallel requests`) - no parallel tool calls,
+no scripts with concurrent requests; wait for every answer, then send the next call.
 Filters are stateless: pass `filters` in every call. Cell marks: `Title [key]` select/tree title and key to write,
 `✋(x)` manual value differs from calculated x, `✊` manual value equal to calculated, `!ERR` calculation error,
 `#block` blocked by format, `#icon-name` icon, `…` cut text (full via get_cell/get_value/get_row), `⏎` new line,
@@ -55,6 +58,7 @@ Documentation of Totum (interface, fields, tables, codes and functions): search_
 TXT;
 
     protected MCPTools $Tools;
+    protected MCPCallLock $Lock;
 
     /**
      * @param Conf $Config
@@ -67,6 +71,7 @@ TXT;
                                 ?string $baseUrl = null, protected bool $creator = false)
     {
         $this->Tools = new MCPTools($baseUrl, $creator);
+        $this->Lock = new MCPCallLock();
     }
 
     /**
@@ -146,6 +151,8 @@ TXT;
                     if ($this->creator) {
                         MCPAuth::checkCreator($User);
                     }
+                    /* one request at a time for an account: a parallel one waits in the queue or is rejected */
+                    $this->Lock->acquire($this->Config, $User, $name);
                     $this->setCryptKey($User);
                     $text = $this->Tools->call($this->Config, $User, $name, $args);
                     $content = $this->Tools->extraContent();
@@ -164,6 +171,7 @@ TXT;
             $this->Config->getLogger('sql')->error('MCP: ' . $e->getMessage() . ' ' . $e->getFile() . ':' . $e->getLine());
             $text = 'ERROR: ' . MCPMarkdown::plain($e->getMessage());
         } finally {
+            $this->Lock->release();
             if ($isError) {
                 $this->resetConfig();
             } elseif ($this->Tools->isRolledBack()) {
