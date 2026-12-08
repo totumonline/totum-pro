@@ -19,12 +19,22 @@ trait MCPActionsTrait
     public const MCP_MAX_CHANGED_ROWS = 50;
 
     /**
-     * Filters come from the agent as plain {filterName: value} or as the crypted string of a link (like ?f= of the web page) —
-     * it is decrypted by the core. Permission check stays in getPermittedFilters
+     * Filters come from the agent as plain {filterName: value} (only the filters visible for the user) or as the crypted string
+     * of a link (like ?f= of the web page) — it is decrypted by the core. The check of editing stays in getPermittedFilters
      */
     protected function deCryptFilters($filtersIn)
     {
         if (is_array($filtersIn)) {
+            /* plain names — only the filters the user sees (## Filters), like the filter fields of the web page. The core lets a filter hidden
+               by webRoles be set (its editing is not closed by them: a link sets it), so a filter hidden from the user comes only in the
+               crypted string of a window — the agent must not set it by a guessed name. One text for a hidden and an unknown name */
+            $visible = $this->Table->getVisibleFields('web');
+            $denied = array_filter(array_map('strval', array_keys($filtersIn)), fn($name) => ($visible[$name]['category'] ?? null) !== 'filter');
+            if ($denied) {
+                throw new errorException((count($denied) > 1 ? 'Filters ' . implode(', ', $denied) . ' are' : 'Filter ' . reset($denied) . ' is')
+                    . ' not found or access to ' . (count($denied) > 1 ? 'them' : 'it') . ' is denied: the filters of the table are in "## Filters" of read_table / get_table_schema; '
+                    . 'the filters set by a window (a link of a button) are passed only as its crypted "filters" string');
+            }
             return $filtersIn;
         }
         if (!is_string($filtersIn) || $filtersIn === '') {
@@ -35,6 +45,14 @@ trait MCPActionsTrait
             throw new errorException('Crypted filters are not valid: open the window (press the button) again to get a fresh "filters" string');
         }
         return parent::deCryptFilters($filtersIn);
+    }
+
+    /**
+     * The check of the "filters" of the call before any tool: a tool that does not use the filters gives the same error
+     */
+    public function mcpCheckFilters(): void
+    {
+        $this->deCryptFilters($this->post['filters'] ?? []);
     }
 
     /* the calls of the tree view (mcpReadTree): the core works like the tree page of web (isPagingView('tree'), getResultTree) */
@@ -1090,6 +1108,21 @@ trait MCPActionsTrait
     }
 
     /**
+     * add_row with data without insert_hash. Web never adds a row by data: it opens the insert row and saves it by its hash,
+     * so the row gets the values of the filters of its columns (getInsertRow: a filter of a visible column without code —
+     * e.g. a hidden filter by the user / department that makes the new row visible for him). The core add by data skips them
+     * (insertRowSetData is empty), so the row goes the way of web: a not shown insert row with the data, saved at once
+     */
+    public function mcpAddRow(array $data): array
+    {
+        $hash = TmpTables::init($this->Totum->getConfig())->getNewHash(TmpTables::SERVICE_TABLES['insert_row'], $this->User, [], 'i');
+        $this->getInsertRow($hash, $data);
+        $this->post['data'] = '';
+        $this->post['hash'] = $hash;
+        return $this->add();
+    }
+
+    /**
      * Button of the insert row: only with buttonActiveOnInsert (web blocks the others) and not blocked by the format of the cell
      */
     public function mcpInsertRowClick(string $hash, string $fieldName, array $checkedIds = []): array
@@ -1339,7 +1372,8 @@ trait MCPActionsTrait
         $changeIds = $this->Table->getChangeIds();
         $deleted = array_keys($changeIds['deleted'] ?? []);
         $restored = array_keys($changeIds['restored'] ?? []);
-        $added = array_keys($changeIds['added'] ?? []);
+        /* calcs / tmp tables: the check of the insert row before the add (isCheck, the row without id) leaves an empty id here */
+        $added = array_values(array_filter(array_keys($changeIds['added'] ?? []), fn($id) => (string)$id !== ''));
         $changedRows = array_diff_key($changeIds['changed'] ?? [], ['params' => true]);
 
         $ids = [...$added, ...array_keys(array_diff_key(($data['modify'] ?? []) + ($data['setValuesToDefaults'] ?? []), ['params' => true])),

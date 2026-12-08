@@ -202,7 +202,7 @@ Field types (UI name → type in output):
 {"name": "read_table", "arguments": {"table": "plan", "cycle": 15}}
 ```
 - `fields` — output only these fields (any category: params, columns, footers). Always narrow wide tables.
-- `filters` — filter values `{filter_name: value}` or the crypted filters string of an opened window (linkToTable). No state is kept: pass filters in **every** call, including writes.
+- `filters` — filter values `{filter_name: value}` (only the filters of `## Filters`, see "Crypted filters") or the crypted filters string of an opened window (linkToTable). No state is kept: pass filters in **every** call, including writes.
 - `ids` — only these rows.
 - `recalculate` (default `true`) — recalculate changed data like opening the table in web.
 - `deleted: true` — show deleted rows (for `restore_rows`).
@@ -444,6 +444,8 @@ Test table: `mcp_test_search` (`value` — Data with setFieldParams by `kind`, `
   Buttons have rights `click` and are shown as `[BUTTON TEXT]`; `get_cell` / `get_table_schema` show the type `button "TEXT"`.
   The answer contains the rows changed by the button code (`changed fields — …`) and `## Side effects` (links, messages, dialogs).
   `other changed tables: …` — the action changed other tables too (e.g. a button in a window wrote to the source table): re-read them.
+  Only the tables in the access of the user are listed (`MCPTableResolver::changedTables`, also `changed tables` of `search_click`): a code changes any tables,
+  the name of a table the user cannot open is not shown.
 - One or several rows / fields in one `edit` — like the group edit of web (selected cells, `MCPTools::checkGroupEdit`), by field settings:
   | setting (UI) | field | several in one call | why |
   |---|---|---|---|
@@ -462,6 +464,8 @@ buttons of the insert row set the values that the user would set with them.
 `add_row` with `data` (without `insert_hash`) is a direct insert — a shortcut: values go to the table without these steps,
 an inadmissible value of one of the fields (a select key not allowed by the other fields, a value that a button of the insert row must set) can break the user system.
 Use it only when it is known that the table has no such dependencies (tool descriptions say the same to the agent).
+The direct insert is saved the way of web too — through a not shown insert row (`MCPActionsTrait::mcpAddRow`: `getInsertRow` with the data, then `add` by its hash):
+web never calls the core `add` with data, and that call skips the values of the filters (see "Values of the filters" below) — `dry_run` (`checkInsertRow`) always showed them.
 ```json
 {"name": "insert_row",         "arguments": {"table": "orders"}}
 {"name": "get_select_options", "arguments": {"table": "orders", "field": "client", "insert_hash": "i-b233…", "q": "acme"}}
@@ -490,7 +494,14 @@ Not added to the table yet. … Pass `{"table":"orders","insert_hash":"i-b233…
 - `add_row` with `insert_hash` = save button of web (`add` by hash: values from the storage, required fields checked, `after_id` works). `data` — last changes before saving; `dry_run` is not used (insert_row shows the row).
   After saving the hash is deleted: `ERROR: … The insert row i-… is not found (saved or expired): open a new one with insert_row`.
 - Rights: write access, `insert` action of the table, not `#blockadd`; the hash works only for the user that opened it. Not stored rows expire by TmpTables cleanup.
-- `filters` of the table are applied to the insert row like in web (values of filters of columns without code are put into the row) — pass the same `filters` in every call.
+- Values of the filters (prefilters) are put into the new row like in web (`ReadTableActions::getInsertRow` → `insertRowSetData` of `aTable::checkInsertRow`) —
+  `insert_row`, `add_row` with `insert_hash`, `add_row` with `data`, `dry_run`; pass the same `filters` (object or the crypted string of a window) in every call:
+  - a filter with `showInWeb` and `column` puts its value into this column if the column is visible for the user and has no `code`; a column with a code, a column hidden
+    from the user (webRoles / showInWeb), the values `*ALL*` / `*NONE*` / empty — nothing is put. A multiple filter puts the list. The column may be not insertable for the user.
+  - webRoles of the filter are not checked (the core takes all `showInWeb` filters): a filter hidden from the user puts its value too — the usual scheme "hidden filter by the user /
+    department with a code": the new row gets the value and stays visible for him. The agent sees this value in the column, like the web user.
+  - `data` overrides the value of the filter; the value is stored in the hash on its opening — other `filters` in the next calls with the same hash do not change it;
+    `reset` of the field returns the value of the filter of the call.
 
 ### Edit panel (edit_panel, linkToPanel)
 The panel of web is a view of one row where several fields are changed and saved at once. The changes are collected in the storage of the hash `e-…`
@@ -730,6 +741,12 @@ the agent sees only what the web user sees — visible filter fields in `## Filt
   (`hash_hmac(schema/user id, crypto.key file or crypt_solt)`) before every call — the string works in the next calls/requests.
 - A wrong/foreign string → `ERROR: Crypted filters are not valid…` (web silently ignores it; the agent would get the table without the filters).
 - A plain object replaces the string completely: crypted filters are lost — to keep them, pass the string.
+- A plain object takes only the filters visible for the user — the ones of `## Filters` (`MCPActionsTrait::deCryptFilters`, checked for every tool in `MCPTools::prepare` →
+  `mcpCheckFilters`): any other name → `ERROR: Filter fl_x is not found or access to it is denied: …`, one text for a hidden filter, an unknown name and a field of another category.
+  Stricter than the core on purpose: webRoles do not close the editing of a filter (`aTable::isField` editable — a link must be able to set a hidden filter), so the core would take
+  a filter hidden from the user by its name — the web page gives no way to send it, the agent would only have to guess the name and could widen the rows it sees.
+  A filter hidden from the user is set only by a window — in its crypted string; a visible filter without the right `edit` is ignored like in web (`getPermittedFilters`).
+  Rows are closed only by a filter that is not editable for the user (`loadFilteredRows` — `onlyBlockedFilters`), `editable` is on by default in a new filter.
 - If a field cannot be changed (no rights, wrong category, field not found) — immediate error, nothing is saved.
 - Blocks from formats are enforced by MCP on the server side: the Totum core does not check format blocks on write (the web UI only disables the controls; a server check exists only where it is coded explicitly). The whole request is rejected, nothing is saved:
   | action | blocked by |
