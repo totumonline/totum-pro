@@ -31,7 +31,8 @@ class MCPTools
         'cycle' => ['type' => 'integer', 'description' => 'Cycle id — required for tables of type calcs'],
         'sess_hash' => ['type' => 'string', 'description' => 'For tmp tables: sess_hash from the previous answer'],
         'filters' => ['type' => ['object', 'string'],
-            'description' => 'Filter values {filter_name: value} or the crypted filters string given by an opened window. Stateless — pass in every call'],
+            'description' => 'Filter values {filter_name: value} — only the filters of the section "## Filters" of the table, another name is an error — '
+                . 'or the crypted filters string given by an opened window (pass it as is: it may keep filters that are not shown to you). Stateless — pass in every call'],
     ];
     protected const WRITE_PROPS = [
         'updated' => ['type' => 'string', 'description' => 'Optional optimistic lock: "code" of updated from the previous answer. Error if the table was changed since then'],
@@ -344,6 +345,8 @@ class MCPTools
                     . 'Without insert_hash — direct insert of data, a shortcut that skips the steps of the insert row (select options depending on other fields, '
                     . 'values set by its buttons): an inadmissible value can break the user system — use it only for tables without such dependencies. '
                     . 'dry_run (direct insert only) shows the row as it will be calculated without saving. '
+                    . 'In both ways the row gets the values of the filters like the insert row of web (a filter of a column without code puts its value '
+                    . 'into this column, data overrides it): pass the "filters" of the window you work in. '
                     . 'Cycles tables have no insert row (like web): add_row without data creates a cycle at once, the answer opens its first table. '
                     . 'Tables with the tree view: web adds rows only through the panel of a new row — add_row with data goes through the insert row (the panel) too. '
                     . static::FILE_VALUES,
@@ -1067,6 +1070,7 @@ class MCPTools
             $post['restoreView'] = true;
         }
         $Actions = $Resolver->getActions($post, $forWrite);
+        $Actions->mcpCheckFilters();
         if ($forWrite) {
             $Actions->mcpCheckUpdated($args['updated'] ?? null,
                 in_array($this->toolName, static::STRICT_TOOLS) || ($this->toolName === 'edit_panel' && !empty($args['save'])));
@@ -1177,7 +1181,7 @@ class MCPTools
         }
 
         $Table = $Resolver->getTable();
-        $others = array_diff($Table->getTotum()->getChangedTables(), [$Table->getTableRow()['name']], $skipOthers);
+        $others = array_diff(MCPTableResolver::changedTables($Table->getTotum()), [$Table->getTableRow()['name']], $skipOthers);
         if ($others) {
             $out .= "\nother changed tables: " . implode(', ', $others) . " — re-read them to see the result\n";
         }
@@ -2220,7 +2224,8 @@ class MCPTools
                     ['calcstable_cycle_version', ...array_keys(MCPTableResolver::cyclesTableTables($Totum, $Resolver->getTable()))])
                 . "\nthe cycle is created with its tables; like web the answer goes into the cycle — its first table is opened below (with the tabs of the cycle).\n";
         }
-        return $this->changesAnswer($Resolver, $Actions, $Actions->add(), 'Added');
+        /* web adds a row only through the insert row: the row gets the values of the filters of its columns (prefilters) */
+        return $this->changesAnswer($Resolver, $Actions, $Actions->mcpAddRow($prepared), 'Added');
     }
 
     /**

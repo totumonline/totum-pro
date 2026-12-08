@@ -188,7 +188,7 @@ class MCPSearch
         $nothing = !($Totum->getInterfaceLinks() ?? []) && !($Totum->getInterfaceDatas() ?? []) && !$Totum->getPanelLinks();
         return '# Search result ' . $pk . ' · ' . $tableRow['name'] . ' · row ' . $rowId . "\n"
             . '**' . $title . "**\n"
-            . 'changed tables: ' . (($changed = $Totum->getChangedTables()) ? implode(', ', $changed) : 'none') . "\n"
+            . 'changed tables: ' . (($changed = MCPTableResolver::changedTables($Totum)) ? implode(', ', $changed) : 'none') . "\n"
             . ($nothing ? "the code opened nothing (no window / link)\n" : 'web closes the search popup and opens what the code gives — see below' . "\n");
     }
 

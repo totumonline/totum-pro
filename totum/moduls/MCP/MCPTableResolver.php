@@ -84,6 +84,18 @@ class MCPTableResolver
     }
 
     /**
+     * Tables changed by the call that the user can open: the name of a table out of his access is not shown
+     * (a code of a button changes any tables, web tells nothing about them)
+     * @return string[] names
+     */
+    public static function changedTables(Totum $Totum): array
+    {
+        $User = $Totum->getUser();
+        return array_values(array_filter($Totum->getChangedTables(),
+            fn($name) => $User->isCreator() || $User->isTableInAccess($Totum->getConfig()->getTableRow($name)['id'] ?? 0)));
+    }
+
+    /**
      * Tables hidden from the navigation tree for the user (tree_off of the roles): web opens them only by buttons/links of other tables.
      * Tables of the extra role "user manager" are never in the tree, but they are not hidden (web shows them in its own menu)
      * @return array [table id => true]
