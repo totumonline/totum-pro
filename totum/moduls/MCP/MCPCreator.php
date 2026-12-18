@@ -26,6 +26,8 @@ CREATOR VIEW (admin layer). The structure of Totum is data of system tables, cha
   Add a field: insert_row {"table":"tables_fields","data":{"table_id":<table id>,"category":"column","title":…,"data_src":{"type":"number", …}}} + add_row with insert_hash.
 - get_table_schema shows "## Creator view": the row of the table in tables and the rows (ids) of its fields in tables_fields.
 - search_codes — grep through all the codes: fields (code, codeAction, codeSelect, format…), tables (default_action, row_format…), data (crons, notification_codes, ttm__custom_functions…):
+  codes inside cycles (text fields with the totum code of calcs tables — a value in every cycle) are not read by the usual search: its answer says «NOT searched — codes inside cycles» with the ready calls —
+  search_codes with cycles_table (+ table, cycle); without them nothing found is not a proof that a name is not used;
   who uses a table — q "'orders'", a field — q "status" + word: true, a user function — q "specName" (they are rows of ttm__custom_functions: read_docs {"ref": "user-functions"};
   in their code all the parameters always exist — not passed = null, so var(default:) does not work for them: check on empty, if(condition: $#p = ""; then: <default>; else: $#p)), all external calls — external: true. Before changing or testing a code find who calls it and what it changes.
 - search_settings — the settings of the structure without reading tables / tables_fields: scope tables — the columns of the rows of tables (rights *_roles, type, actual, pagination, cycles_access_type…),
@@ -37,12 +39,24 @@ CREATOR VIEW (admin layer). The structure of Totum is data of system tables, cha
   2) search_codes external: true — what leaves the system (mail, http…), mocks for them; 3) reproduce the action of the user with the same tool + debug (rolled back), read the log and "Errors in the log";
   4) check the results in the same run (exec_code: the action, then selects — after the rollback nothing is left); a new code — exec_code with its text before saving it. Details: CREATOR.md "Testing an unknown system".
 - ATTENTION: THE MOST COMMON ERROR is not using ~. In every Totum code you write or change check the lines that are called more than once with the same value and fix them with ~ (not the lines that depend on the element / iteration of listReplace / while). Details: read_docs {"ref": "ARCHITECTURE#fix-lines"}.
-- BEFORE DEVELOPMENT read the architectural patterns of codes: read_docs {"ref": "ARCHITECTURE"} (~ on lines called several times, totals of the previous rows — not listSum(selectList) of all the previous rows (in simple and cycles tables it crashes the system under load), but a field with codeOnlyInAdd: the previous value by select + the current one, as few queries to the database as possible — several select of fields of one row → one ~selectRow and \$row[field], short lists in json``, str`` and math`` right in the parameter of the function, ++ instead of spaces in str``, strAdd with '…' for strings with ", dates and numbers in texts for users — dateFormat / numFormat, names of lines dadd / nf / df (dadd_*** …), empty list — = $#lc not = "", #field is the value of the start of the code — after set into the current row the new value by select / @table.field[#id], layout of listReplace (the source list line — two tabs), var between its actions); they have priority over other ways in the examples of the docs.
+- BEFORE DEVELOPMENT read the architectural patterns of codes WHOLE: read_docs {"ref": "ARCHITECTURE"} and its next page (offset of the answer) — AND MAKE NOTES OF THEM IN YOUR OWN INTERNAL MEMORY before you start the work (rules in short + anchors; in a new session read the notes first), check every code against the notes. The patterns: (~ on lines called several times, totals of the previous rows — not listSum(selectList) of all the previous rows (in simple and cycles tables it crashes the system under load), but a field with codeOnlyInAdd: the previous value by select + the current one, as few queries to the database as possible — several select of fields of one row → one ~selectRow and \$row[field], short lists in json``, str`` and math`` right in the parameter of the function, ++ instead of spaces in str``, strAdd with '…' for strings with ", dates and numbers in texts for users — dateFormat / numFormat, names of lines dadd / nf / df (dadd_*** …), empty list — = $#lc not = "", #field is the value of the start of the code — after set into the current row the new value by select / @table.field[#id], layout of listReplace (the source list line — two tabs), var between its actions); they have priority over other ways in the examples of the docs.
+- LAYOUT OF A CODE (required for all codes, new and changed; read_docs {"ref": "ARCHITECTURE#code-layout"}) — from the result to the sources: =: is the first line; under every line, one tab deeper, the lines it uses, in the order it names them (an empty line between the branches of =:);
+  a line never stands above the line that uses it, a source stands under the first line that names it; a source shared by the line of a branch and the lines inside it — under the line of the branch with one more tab and empty lines around;
+  in the zero column only the sections (=:, a1=:), common helpers at the end and catch: (the last). Comments — only headings (// REQUEST BODY, // items): explanations go to your answer to the user, not into the code. Keep the layout of a code written by others.
+- Load: ~ on every line with a select; one task — one ~selectRowList with all the fields, then listFilter / \$rows[[field]] / listCount; "is there such a row" — select, not selectList; many rows — one setList (one value) / setListExtended (different values by position, lists of the same length) / insertList / deleteList,
+  no while / listReplace with a write inside, no write with an empty list (where 'id' != an empty list finds ALL the rows).
+- Syntax: keys without quotes — \$row[some_key], \$rows[[some_key]] (quotes only for keys with spaces, technical symbols or not Latin letters); a line break is \$#nl ("\\n" is two characters); =catch: with a line catch: is a correct short form of tryCatch, do not rewrite it.
+- SAVING: codes and data — edit / edit_text (exec_code is for tests, not for saving). A part of a code — get_value {"table":"tables_fields","field":"data_src","id":N,"setting":"code","lines":true}, then edit_text with the same table / field / id / setting and edits [{"old":…,"new":…}] or [{"lines":"5-7","new":…}] + hash:
+  no local copy of the text, the answer has the diff. The user may change codes at the same time — re-read the source before a change and before you say "there is no such thing". Multiple selects are saved whole — read, change and write at once.
+- HISTORY: every change of a code of a field / table (web, agents, updates) is recorded with the code before and after it — codes_history {"table":…} (the list), {"table":…,"field":…,"diff":true}, {"id":N} (the diff), {"id":N,"text":"old"} (the whole old code, to return it).
+  Look at it before you change a code somebody else works with and when the user asks what was changed. Codes in rows of tables (crons, notification_codes…) are not recorded.
+- System tables (category System): do not change their settings and fields — an update writes them over; the lists of roles are the exception, they are managed from the table roles (tables, tables_read, tree_off). Deleting a role — only by the steps of CREATOR.md "System tables and roles" (role_usage; clear in its row of roles tables, tables_read, tree_off, one_cycle_tables, favorite, tmp_for_favorites, redirect_table_in_roles — one field per edit; then delete the row).
 - BEFORE DESIGNING THE TABLES of a system read the patterns of building systems with the examples of the B2M platform: read_docs {"ref": "patterns/patterns"} (tab_ of a cycle — a simple table with a hidden linked prefilter and a not linked flag fl_tab; tree anchors with subtables; stored summary fields of a cycles table — codeOnlyInAdd + notLoaded, recalculated by reCalculate(field:) from default_action of the source tables only for the changed owners — listUniq of $#changes; procVar — one value per process for many rows and flags between codes; heavy calculations — flag-queue + daemon of one row per run + exclude / silent; autofill — insert = #h_insert; exec(code: "field_name") — no $#nfv / $#nf / $#onfv in the called code, fields by name; listReplace — var between actions, one ~selectRowList + listFilter instead of a select per element; cache by design — what can be calculated at writing is calculated in the action and stored in a field for big selects; indexes — not more than one per 7–8 columns, GIN for values inside lists; the root row changes the children by one setList with a procVar flag, one technical trigger field instead of actions in every field; data of a cycle — one footer field taken by the cycles table, the cycles row is recalculated last in a cascade; trees — tree_children, recalc old and new parents, #old on delete; interface — wide panel for texts, angle-down for panels, panel buttons ignore edit roles (check $#nr), ##lightgray / ##tomato + white / ##yellowgreen, CAPS buttons, tablecomment "@ …" for blockadd, pagination with **, escape data in tablehtml; tmp tables — hidden from the tree for users, their buttons check empty params; prefilter access to rows of a cycles table is not access into the cycle; lowered tracking for busy cycles tables, off for tables written by external systems, careful with daemons).
 - Docs: before writing a code read the functions you use (read_docs {"function": "select"}), settings — read_docs {"setting": …} / {"table_setting": …}, syntax — read_docs {"ref": "syntax"}; search_docs finds by words.
 - Deleting a row of tables / tables_fields deletes the table / the field WITH ITS DATA — ask the user before. System tables are not deleted.
 - Debugging: every tool of a table has the parameter debug — the calculation log (like "Debugging" of web: debug.log c codes, a action codes, C changes, s selects, f formats, flds time)
   in a transaction that is ROLLED BACK (debug.commit: true saves). External actions that a rollback does not undo (email, http, ssh, exec, db, imap, services, schema, gom) are blocked:
+  (not undone and NOT blocked: globVar writes — test with a separate name and clear it; own PHP functions ext… — they are really done: check that the codes of the chain do not call them)
   the run STOPS at the first one and shows it (function, what it would do, where) — show it to the user and ask; then repeat with debug.allow: [kind] (or without debug for real).
   on_block "skip" — not done (the function returns null), the run goes on: the list of all external actions of the run. exec_code runs an action code in the context of a table / row the same way.
   Mocks: debug.mocks [{"function": "getFromScript", "match"?: "text of the uri…", "field"?, "id"?, "result": …}] — the action is NOT done, the function returns the result
@@ -291,6 +305,32 @@ TXT;
         return 'type ' . ($dataSrc['type']['Val'] ?? '?') . ' · ' . $category . ' of ' . ($row['table_name'] ?? $row['table_id'] ?? '?') . ' (' . ($tableType ?? '?') . ")\n"
             . "settings that work (on in the panel of web):\n" . implode("\n", $lines) . "\n"
             . 'all settings of the type with their states: get_field_settings {"id": ' . ($row['id'] ?? '<id>') . '}; write: data_src {"setting": value} — only the changed ones' . "\n";
+    }
+
+    /**
+     * One setting of data_src as a text (get_value with setting, edit_text)
+     * @param array $row the row of tables_fields (flat)
+     * @return array [text, state for the header, fn(string new text): value of data_src for edit — the switcher of the setting is kept]
+     */
+    public function settingText(mixed $dataSrc, array $row, string $setting): array
+    {
+        $dataSrc = is_array($dataSrc) ? $dataSrc : [];
+        [$category, $tableType, $name] = $this->fieldContext($row);
+        $states = $this->fieldSettings()->states($dataSrc, $category, $tableType, $name);
+        $texts = array_filter($states, fn($state) => !in_array($state[0]['type'], ['checkbox', 'integer', 'number', 'select']));
+        if (!key_exists($setting, $texts)) {
+            throw new errorException(($setting === '' ? 'Pass setting — the name of the setting with a text' : (key_exists($setting, $states)
+                    ? 'Setting ' . $setting . ' is ' . $states[$setting][0]['type'] . ', not a text: change it with edit (data_src {"' . $setting . '": value})'
+                    : 'Setting ' . $setting . ' is not in the panel of this field'))
+                . '. Texts of this field: ' . implode(', ', array_keys($texts)));
+        }
+        [$def, $state, $value, $hiddenBy] = $texts[$setting];
+        $isJson = $def['type'] === 'json' || is_array($value);
+        return [
+            $isJson ? MCPTools::jsonText($value) : (string)$value,
+            $state === 'on' ? '' : ' · ' . ($state === 'hidden' ? 'hidden (' . $hiddenBy . ')' : 'OFF') . ': the setting does not work, edit_text keeps it so',
+            fn(string $text) => [$setting => ['Val' => $isJson ? MCPTools::jsonValue($text) : $text, 'isOn' => $state === 'on']],
+        ];
     }
 
     /**

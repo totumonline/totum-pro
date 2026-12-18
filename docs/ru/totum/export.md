@@ -14,7 +14,7 @@
 bin/totum schema-backup --schema="shema_name" prod_dump.sql
 ```
 
-Mожно не переносить логи и автоматически сжимать в gz:
+Mожно не переносить логи (изменения данных и историю кодов) и автоматически сжимать в gz:
 
 ```
 bin/totum schema-backup --schema="shema_name" --no-logs --gz prod_dump.sql

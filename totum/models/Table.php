@@ -11,6 +11,7 @@ namespace totum\models;
 use Exception;
 use totum\common\errorException;
 use totum\common\Lang\RU;
+use totum\common\logs\CodesHistory;
 use totum\common\Model;
 use totum\common\Totum;
 use totum\models\traits\WithTotumTrait;
@@ -76,7 +77,20 @@ class Table extends Model
 
         $id = parent::insertPrepared($vars, $returning, $ignore, $cacheIt);
 
+        if ($id) {
+            (new CodesHistory($this->Totum))->table((int)$id, $name, null, static::codesOfRow($vars));
+        }
+
         return $id;
+    }
+
+    /**
+     * @param array $vars json of the fields of tables ({"v": …})
+     * @return array codes of the table that are in vars: name => code
+     */
+    public static function codesOfRow(array $vars): array
+    {
+        return array_map(fn($v) => json_decode((string)$v, true)['v'] ?? '', array_intersect_key($vars, array_flip(Totum::TABLE_CODE_PARAMS)));
     }
 
     public function update($params, $where, $oldRow = null): int
@@ -142,6 +156,13 @@ class Table extends Model
         }
         $r = parent::update($params, $where);
 
+        if ($r && ($codes = static::codesOfRow($params))) {
+            (new CodesHistory($this->Totum))->table((int)$oldRow['id'],
+                (string)$oldRow['name']['v'],
+                array_map(fn($v) => $v['v'] ?? null, array_intersect_key($oldRow, $codes)),
+                $codes);
+        }
+
         $this->Totum->getConfig()->clearRowsCache();
         $this->Sql->transactionCommit();
         return $r;
@@ -181,7 +202,9 @@ class Table extends Model
                         break;
                 }
 
+                $codes = $this->getAll(['id' => $tableRow['id']], implode(', ', Totum::TABLE_CODE_PARAMS))[0] ?? [];
                 parent::delete(['id' => $tableRow['id']]);
+                (new CodesHistory($this->Totum))->table((int)$tableRow['id'], $tableName, $codes, null);
             }
         }
     }

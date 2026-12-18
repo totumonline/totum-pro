@@ -27,7 +27,8 @@ trait ProfilerTrait
         if ($this->getSettings('h_pro_profiling') && ($this->getSettings('h_pro_profiling')['on'] ?? false)) {
             if (!($this->getSettings('h_pro_profiling')['withNotif'] ?? false)) {
                 if (('POST' === ($_SERVER['REQUEST_METHOD'] ?? false)) &&
-                    str_ends_with($path, 'checkForNotifications') || str_ends_with($path, 'checkTableIsChanged')) {
+                    str_ends_with($path, 'checkForNotifications') || str_ends_with($path, 'checkTableIsChanged')
+                    || str_ends_with($path, 'checkFieldVersions') || str_ends_with($path, 'checkCodeVersions')) {
                     return;
                 }
             }

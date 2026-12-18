@@ -5,12 +5,15 @@ namespace totum\moduls\MCP;
 use totum\common\DryRun;
 use totum\common\errorException;
 use totum\common\Totum;
+use totum\models\NonProjectCalcs;
 
 /**
  * search_codes (creator view): search through all the codes of the schema like a grep —
  * fields (code settings of data_src of tables_fields: code, codeAction, codeSelect, format…), tables (codes of the rows of tables:
  * default_action, row_format, table_format, on_duplicate) and data (text fields with the totum code in rows / params of not tmp tables:
  * crons, notification_codes, ttm__custom_functions…). Matches by lines with the line numbers, in the order of the tables and fields.
+ * Codes inside cycles (the same text fields of calcs tables: every cycle has its own values) may be a big read, so they are searched only
+ * with cycles_table; the usual search tells where they are.
  */
 class MCPCodeSearch
 {
@@ -22,7 +25,11 @@ class MCPCodeSearch
     protected const LINE_LENGTH = 300;
     protected const CATEGORY_ORDER = ['param' => 0, 'filter' => 1, 'column' => 2, 'footer' => 3];
     protected const ACTION_TRIGGERS = ['add' => 'CodeActionOnAdd', 'change' => 'CodeActionOnChange', 'delete' => 'CodeActionOnDelete', 'click' => 'CodeActionOnClick'];
-    /* data of the structure tables — scope tables / fields; tmp, calcs, globcalcs tables keep no rows of their own */
+    /* cycles read by one query: tbl of a calcs table is one json for a cycle */
+    protected const CYCLES_BATCH = 100;
+    /* places (cycle, row) shown for the same code */
+    protected const SAME_CODE_PLACES = 10;
+    /* data of the structure tables — scope tables / fields; tmp tables keep no rows of their own, calcs — cycles_table, globcalcs — globcalcsCodes */
     protected const DATA_SKIP = ['tables', 'tables_fields'];
     protected const DATA_TABLE_TYPES = ['simple', 'cycles'];
     /* the title of a row of data when the table has no main field */
@@ -35,6 +42,9 @@ class MCPCodeSearch
     protected array $tables = [];
     /** @var string[] PCRE that the whole code must match too (role_usage: a check of roles and the number of the role) */
     protected array $require = [];
+    protected string $cyclesNote = '';
+
+    protected ?array $fieldRows = null;
 
     public function __construct(protected Totum $Totum, protected MCPFieldSettings $Settings)
     {
@@ -72,7 +82,16 @@ class MCPCodeSearch
                 ?: throw new errorException('Table ' . $args['table'] . ' is not found');
             $only = (int)$tableRow['id'];
         }
+        if (($args['cycles_table'] ?? '') !== '') {
+            return $this->searchCycles($args, $q, $in, $settings, $only, $offset, $limit);
+        }
+        if (!empty($args['cycle'])) {
+            throw new errorException('cycle works with cycles_table: the cycles table whose cycles are searched');
+        }
         [$found, $off] = $this->collect($in, $settings, $only, !empty($args['off']));
+        if (in_array('data', $in) && !$settings) {
+            $this->cyclesNote = $this->cyclesNote($only, array_intersect_key($args, array_flip(['q', 'regex', 'word', 'external', 'context'])));
+        }
 
         return $this->answer($q, $in, $settings, $only, $found, $off, $offset, $limit);
     }
@@ -103,7 +122,7 @@ class MCPCodeSearch
     {
         if (!$this->tables) {
             foreach ($this->Totum->getModel('tables')->getAll(['is_del' => false],
-                'id, name, title, type, main_field, header, ' . implode(', ', Totum::TABLE_CODE_PARAMS)) as $row) {
+                'id, name, title, type, tree_node_id, main_field, header, ' . implode(', ', Totum::TABLE_CODE_PARAMS)) as $row) {
                 $this->tables[(int)$row['id']] = $row;
             }
         }
@@ -119,16 +138,12 @@ class MCPCodeSearch
         if (in_array('tables', $in)) {
             $codes = array_merge($codes, $this->tableCodes($only, $settings));
         }
-        $fieldRows = $this->Totum->getModel('tables_fields')->getAll(['is_del' => false], 'id, table_id, name, title, category, ord, version, data_src');
-        foreach ($fieldRows as &$fieldRow) {
-            $fieldRow['data_src'] = json_decode((string)$fieldRow['data_src'], true) ?: [];
-        }
-        unset($fieldRow);
+        $fieldRows = $this->fieldRows();
         if (in_array('fields', $in)) {
             $codes = array_merge($codes, $this->fieldCodes($fieldRows, $only, $settings ?: array_keys($this->Settings->codeSettings())));
         }
         if (in_array('data', $in) && !$settings) {
-            $codes = array_merge($codes, $this->dataCodes($fieldRows, $only));
+            $codes = array_merge($codes, $this->dataCodes($fieldRows, $only), $this->globcalcsCodes($fieldRows, $only));
         }
 
         $found = [];
@@ -145,6 +160,23 @@ class MCPCodeSearch
         }
         usort($found, fn($a, $b) => $a['sort'] <=> $b['sort']);
         return [$found, $off];
+    }
+
+    protected function fieldRows(): array
+    {
+        if ($this->fieldRows === null) {
+            $this->fieldRows = $this->Totum->getModel('tables_fields')->getAll(['is_del' => false], 'id, table_id, name, title, category, ord, version, data_src');
+            foreach ($this->fieldRows as &$fieldRow) {
+                $fieldRow['data_src'] = json_decode((string)$fieldRow['data_src'], true) ?: [];
+            }
+            unset($fieldRow);
+        }
+        return $this->fieldRows;
+    }
+
+    protected static function isCodeText(array $field): bool
+    {
+        return ($field['data_src']['type']['Val'] ?? null) === 'text' && ($field['data_src']['textType']['Val'] ?? null) === 'totum';
     }
 
     /**
@@ -203,7 +235,7 @@ class MCPCodeSearch
                     $codes[] = [
                         'table' => $id, 'code' => $row[$name], 'on' => true,
                         'title' => $row['name'] . ' · table code ' . $name,
-                        'open' => 'get_value {"table":"tables","field":"' . $name . '","id":' . $id . '}',
+                        'open' => 'get_value {"table":"tables","field":"' . $name . '","id":' . $id . ',"lines":true}',
                         'sort' => [$row['name'], 0, 0, '', 0, 0, $i],
                     ];
                 }
@@ -212,7 +244,10 @@ class MCPCodeSearch
         return $codes;
     }
 
-    protected function fieldCodes(array $fieldRows, ?int $only, array $settings): array
+    /**
+     * @return array name of a calcs table => its default version
+     */
+    protected function defaultVersions(): array
     {
         $defaults = [];
         foreach ($this->Totum->getModel('calcstable_versions')->getAll(['is_del' => false], 'table_name, version, is_default') as $v) {
@@ -220,6 +255,12 @@ class MCPCodeSearch
                 $defaults[$v['table_name']] = $v['version'];
             }
         }
+        return $defaults;
+    }
+
+    protected function fieldCodes(array $fieldRows, ?int $only, array $settings): array
+    {
+        $defaults = $this->defaultVersions();
         $codes = [];
         foreach ($fieldRows as $field) {
             $tableId = (int)$field['table_id'];
@@ -250,7 +291,7 @@ class MCPCodeSearch
                         . ' ' . ($src['type']['Val'] ?? '?') . ' · field id ' . $field['id'] . ' · ' . $setting . ($triggers ? ' (' . implode(', ', $triggers) . ')' : '')
                         . ($version !== '' ? ' · version ' . $version . ($isDefault ? ' (default)' : '') : '')
                         . ($on ? '' : ' · OFF (the setting is switched off: the code does not work)') . $external,
-                    'open' => 'get_value {"table":"tables_fields","field":"data_src","id":' . $field['id'] . '} · settings — get_field_settings {"id":' . $field['id'] . '}',
+                    'open' => 'get_value {"table":"tables_fields","field":"data_src","id":' . $field['id'] . ',"setting":"' . $setting . '","lines":true} · settings — get_field_settings {"id":' . $field['id'] . '}',
                     'sort' => [$table['name'], 1, $isDefault ? 0 : 1, $version, static::CATEGORY_ORDER[$field['category']] ?? 9, (float)$field['ord'], $i],
                 ];
             }
@@ -274,7 +315,7 @@ class MCPCodeSearch
             $tableId = (int)$field['table_id'];
             $table = $this->tables[$tableId] ?? null;
             if (!$table || ($only && $tableId !== $only) || in_array($table['name'], static::DATA_SKIP) || !in_array($table['type'], static::DATA_TABLE_TYPES)
-                || ($field['data_src']['type']['Val'] ?? null) !== 'text' || ($field['data_src']['textType']['Val'] ?? null) !== 'totum') {
+                || !static::isCodeText($field)) {
                 continue;
             }
             $name = $field['name'];
@@ -284,7 +325,7 @@ class MCPCodeSearch
                 $header = json_decode((string)$table['header'], true) ?: [];
                 if (is_string($code = $header[$name]['v'] ?? null)) {
                     $codes[] = ['table' => $tableId, 'code' => $code, 'on' => true, 'title' => $table['name'] . ' · data: param ' . $name,
-                        'open' => 'get_value {"table":"' . $table['name'] . '","field":"' . $name . '"}', 'sort' => $sort(0)];
+                        'open' => 'get_value {"table":"' . $table['name'] . '","field":"' . $name . '","lines":true}', 'sort' => $sort(0)];
                 }
                 continue;
             }
@@ -297,11 +338,223 @@ class MCPCodeSearch
                     $codes[] = ['table' => $tableId, 'code' => $row[$name], 'on' => true,
                         'title' => $table['name'] . ' row ' . $row['id'] . ($main && (string)$row[$main] !== '' ? ' «' . MCPMarkdown::cut(MCPMarkdown::plain((string)$row[$main]), 60) . '»' : '')
                             . ' · data: ' . $name,
-                        'open' => 'get_value {"table":"' . $table['name'] . '","field":"' . $name . '","id":' . $row['id'] . '}', 'sort' => $sort((int)$row['id'])];
+                        'open' => 'get_value {"table":"' . $table['name'] . '","field":"' . $name . '","id":' . $row['id'] . ',"lines":true}', 'sort' => $sort((int)$row['id'])];
                 }
             }
         }
         return $codes;
+    }
+
+    /**
+     * The same fields of globcalcs tables: one json of the table
+     */
+    protected function globcalcsCodes(array $fieldRows, ?int $only): array
+    {
+        $codes = [];
+        $tbls = [];
+        foreach ($fieldRows as $field) {
+            $tableId = (int)$field['table_id'];
+            $table = $this->tables[$tableId] ?? null;
+            if (!$table || ($only && $tableId !== $only) || $table['type'] !== 'globcalcs' || $field['category'] === 'filter' || !static::isCodeText($field)) {
+                continue;
+            }
+            $tbl = $tbls[$tableId] ??= json_decode((string)($this->Totum->getNamedModel(NonProjectCalcs::class)->getById($table['name'])['tbl'] ?? ''), true) ?: [];
+            $name = $field['name'];
+            $isColumn = $field['category'] === 'column';
+            foreach ($isColumn ? ($tbl['rows'] ?? []) : [$tbl['params'] ?? []] as $row) {
+                if (empty($row['is_del']) && is_string($code = $row[$name]['v'] ?? null)) {
+                    $codes[] = ['table' => $tableId, 'code' => $code, 'on' => true,
+                        'title' => $table['name'] . ($isColumn ? ' row ' . $row['id'] . ' · data: ' : ' · data: ' . $field['category'] . ' ') . $name,
+                        'open' => 'get_value {"table":"' . $table['name'] . '","field":"' . $name . '"' . ($isColumn ? ',"id":' . $row['id'] : '') . ',"lines":true}',
+                        'sort' => [$table['name'], 2, 0, '', static::CATEGORY_ORDER[$field['category']] ?? 9, (float)$field['ord'], $isColumn ? (int)$row['id'] : 0]];
+                }
+            }
+        }
+        return $codes;
+    }
+
+    /* ======================== codes inside cycles ======================== */
+
+    /**
+     * Text fields with the totum code of calcs tables
+     * @return array id of the cycles table => id of the calcs table => fields (of all the versions)
+     */
+    protected function cyclesFields(): array
+    {
+        $fields = [];
+        foreach ($this->fieldRows() as $field) {
+            $table = $this->tables[(int)$field['table_id']] ?? null;
+            if ($table && $table['type'] === 'calcs' && $field['category'] !== 'filter' && static::isCodeText($field)) {
+                $fields[(int)$table['tree_node_id']][(int)$field['table_id']][] = $field;
+            }
+        }
+        return array_intersect_key($fields, $this->tables);
+    }
+
+    /**
+     * What the usual search does not read: the fields with codes inside cycles and how to search in them
+     * @param array $args the query to repeat in the hint
+     */
+    public function cyclesNote(?int $only = null, array $args = []): string
+    {
+        $this->loadTables();
+        $out = '';
+        foreach ($this->cyclesFields() as $cyclesId => $tables) {
+            if ($only && $only !== $cyclesId) {
+                $tables = array_intersect_key($tables, [$only => 1]);
+            }
+            if (!$tables) {
+                continue;
+            }
+            $cycles = $this->tables[$cyclesId]['name'];
+            $names = [];
+            foreach ($tables as $id => $fields) {
+                foreach ($fields as $field) {
+                    $names[$this->tables[$id]['name'] . '.' . $field['name']] = 1;
+                }
+            }
+            $count = $this->Totum->getModel($cycles)->getField('count(*)', ['is_del' => false]);
+            $out .= '- ' . $cycles . ' (' . $count . ' cycle(s)): ' . MCPMarkdown::cut(implode(', ', array_keys($names)), 300) . ' → search_codes '
+                . json_encode($args + ['cycles_table' => $cycles] + ($only && $only !== $cyclesId ? ['table' => $this->tables[$only]['name']] : []), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) . "\n";
+        }
+        return $out ? "NOT searched — codes inside cycles (text fields with the totum code of calcs tables, every cycle has its own values): a separate search by the cycles table\n" . $out : '';
+    }
+
+    /**
+     * search_codes with cycles_table: the values of the text fields with the totum code in the cycles of this table.
+     * The same code of a field in several cycles / rows is one code with the list of its places
+     */
+    protected function searchCycles(array $args, string $q, array $in, array $settings, ?int $only, int $offset, int $limit): string
+    {
+        $cyclesRow = $this->Totum->getTableRow(ctype_digit((string)$args['cycles_table']) ? (int)$args['cycles_table'] : (string)$args['cycles_table'])
+            ?: throw new errorException('Table ' . $args['cycles_table'] . ' is not found');
+        if ($cyclesRow['type'] !== 'cycles') {
+            $parent = $cyclesRow['type'] === 'calcs' ? $this->tables[(int)$cyclesRow['tree_node_id']]['name'] ?? '' : '';
+            throw new errorException('cycles_table: ' . $cyclesRow['name'] . ' is not a cycles table (type ' . $cyclesRow['type'] . ')'
+                . ($parent ? ' — its cycles table is ' . $parent . ': pass "cycles_table": "' . $parent . '", "table": "' . $cyclesRow['name'] . '"' : ''));
+        }
+        if ($settings || !in_array('data', $in)) {
+            throw new errorException('With cycles_table only the values inside the cycles are searched (data): no settings, in — data or nothing; '
+                . 'the codes of the fields and tables — a search without cycles_table');
+        }
+        $tables = $this->cyclesFields()[(int)$cyclesRow['id']] ?? [];
+        if ($only && $only !== (int)$cyclesRow['id']) {
+            $table = $this->tables[$only] ?? null;
+            if (!$table || $table['type'] !== 'calcs' || (int)$table['tree_node_id'] !== (int)$cyclesRow['id']) {
+                throw new errorException('table: ' . ($table['name'] ?? $only) . ' is not a calcs table in the cycles of ' . $cyclesRow['name']);
+            }
+            $tables = array_intersect_key($tables, [$only => 1]);
+        }
+        if (!$tables) {
+            return '# Code search inside the cycles of ' . $cyclesRow['name'] . "\n"
+                . 'no text fields with the totum code in ' . ($only && $only !== (int)$cyclesRow['id'] ? $this->tables[$only]['name'] : 'its calcs tables')
+                . ' — nothing to search in the cycles; the codes of the fields are found by the search without cycles_table' . "\n";
+        }
+
+        $main = (string)($this->tables[(int)$cyclesRow['id']]['main_field'] ?? '');
+        $where = ['is_del' => false];
+        if (!empty($args['cycle'])) {
+            $where['id'] = array_map('intval', is_array($args['cycle']) ? $args['cycle'] : [$args['cycle']]);
+        }
+        $cycles = [];
+        foreach ($this->Totum->getModel($cyclesRow['name'])->getAll($where, 'id' . ($main && $main !== 'id' ? ', ' . $main : ''), 'id') as $row) {
+            $cycles[(int)$row['id']] = is_scalar($row[$main] ?? null) && $main !== 'id' ? MCPMarkdown::cut(MCPMarkdown::plain((string)$row[$main]), 60) : '';
+        }
+        if ($lost = array_diff($where['id'] ?? [], array_keys($cycles))) {
+            throw new errorException('Cycles ' . implode(', ', $lost) . ' are not found in ' . $cyclesRow['name']);
+        }
+
+        $found = [];
+        foreach ($tables as $tableId => $fields) {
+            $found = array_merge($found, $this->cyclesCodes($this->tables[$tableId], $fields, $cycles));
+        }
+        usort($found, fn($a, $b) => $a['sort'] <=> $b['sort']);
+
+        $names = [];
+        foreach ($tables as $tableId => $fields) {
+            $names[] = $this->tables[$tableId]['name'] . ' (' . implode(', ', array_unique(array_column($fields, 'name'))) . ')';
+        }
+        $this->cyclesNote = 'searched only the values inside ' . count($cycles) . ' cycle(s) of ' . $cyclesRow['name'] . ': ' . implode(', ', $names)
+            . '; the same code in several cycles / rows is shown once, the codes of the fields — a search without cycles_table' . "\n";
+        return $this->answer($q, ['cycles of ' . $cyclesRow['name']], [], $only, $found, 0, $offset, $limit);
+    }
+
+    /**
+     * The matching codes of one calcs table; read by batches of cycles, only the needed fields are taken from the json
+     * @param array $cycles id => title
+     */
+    protected function cyclesCodes(array $table, array $fields, array $cycles): array
+    {
+        $default = $this->defaultVersions()[$table['name']] ?? '';
+        $versions = [];
+        foreach ($this->Totum->getModel('calcstable_cycle_version')->getAll(['is_del' => false, 'table_name' => $table['name']], 'cycle, version') as $v) {
+            $versions[(int)$v['cycle']] = (string)$v['version'];
+        }
+        /* a field of another version with the same name may be not a code */
+        $byVersion = [];
+        foreach ($fields as $field) {
+            $byVersion[(string)$field['version']][$field['name']] = $field;
+        }
+        $Sql = $this->Totum->getConfig()->getSql();
+        $params = $columns = [];
+        foreach ($fields as $field) {
+            $name = $Sql->quote($field['name']);
+            if ($field['category'] === 'column') {
+                $columns[$field['name']] = $name . ", r->" . $name . "->'v'";
+            } else {
+                $params[$field['name']] = $name . ", tbl->'params'->" . $name . "->'v'";
+            }
+        }
+        $select = 'cycle_id, ' . ($params ? 'jsonb_build_object(' . implode(', ', $params) . ')' : 'null') . ' as params, '
+            . ($columns ? "(select jsonb_agg(jsonb_build_object('id', r->'id', 'f', jsonb_build_object(" . implode(', ', $columns) . ")))"
+                . " from jsonb_array_elements(case when jsonb_typeof(tbl->'rows') = 'array' then tbl->'rows' end) r where r->>'is_del' is distinct from 'true')" : 'null') . ' as rows';
+
+        $codes = [];
+        $hits = [];
+        foreach (array_chunk(array_keys($cycles), static::CYCLES_BATCH) as $ids) {
+            $batch = $Sql->getAll('select ' . $select . ' from "' . $table['name'] . '" where is_del = false and cycle_id in (' . implode(',', $ids) . ') order by cycle_id');
+            foreach ($batch as $data) {
+                $cycle = (int)$data['cycle_id'];
+                $version = $versions[$cycle] ?? $default;
+                $versionFields = $byVersion[$version] ?? [];
+                $values = [[0, json_decode((string)$data['params'], true) ?: []]];
+                foreach (json_decode((string)$data['rows'], true) ?: [] as $row) {
+                    $values[] = [(int)$row['id'], $row['f']];
+                }
+                foreach ($values as [$rowId, $row]) {
+                    foreach ($row as $name => $code) {
+                        if (!is_string($code) || $code === '' || !($field = $versionFields[$name] ?? null)) {
+                            continue;
+                        }
+                        $hash = md5($code);
+                        if (!key_exists($hash, $hits)) {
+                            $hits[$hash] = $this->matchLines($code);
+                        }
+                        if ($hits[$hash] === null) {
+                            continue;
+                        }
+                        $codes[$version . '/' . $name . '/' . $hash] ??= ['table' => (int)$table['id'], 'code' => $code, 'on' => true, 'hits' => $hits[$hash],
+                            'field' => $field, 'places' => [],
+                            'sort' => [$table['name'], 2, $version === $default ? 0 : 1, $version, static::CATEGORY_ORDER[$field['category']] ?? 9, (float)$field['ord'], $cycle]];
+                        $codes[$version . '/' . $name . '/' . $hash]['places'][] = [$cycle, $rowId];
+                    }
+                }
+            }
+        }
+        foreach ($codes as &$code) {
+            $place = fn($p) => 'cycle ' . $p[0] . ($cycles[$p[0]] !== '' ? ' «' . $cycles[$p[0]] . '»' : '') . ($p[1] ? ' row ' . $p[1] : '');
+            [$cycle, $rowId] = $code['places'][0];
+            $more = array_slice($code['places'], 1);
+            $name = $code['field']['name'];
+            $version = $code['sort'][3];
+            $code['title'] = $table['name'] . ' · ' . $place($code['places'][0]) . ' · data: ' . $code['field']['category'] . ' ' . $name
+                . ($version !== $default ? ' · version ' . $version : '')
+                . ($more ? "\nthe same code in " . count($more) . ' more: ' . implode(', ', array_map($place, array_slice($more, 0, static::SAME_CODE_PLACES)))
+                    . (count($more) > static::SAME_CODE_PLACES ? ', …' : '') : '');
+            $code['open'] = 'get_value {"table":"' . $table['name'] . '","cycle":' . $cycle . ',"field":"' . $name . '"' . ($rowId ? ',"id":' . $rowId : '') . ',"lines":true}';
+        }
+        unset($code);
+        return array_values($codes);
     }
 
     /* ======================== answer ======================== */
@@ -318,7 +571,7 @@ class MCPCodeSearch
             . ($only ? ' · table ' . $this->tables[$only]['name'] : '') . ' · ' . $total . ' code(s), ' . $lines . " matching line(s)\n";
         $offNote = $off ? 'also in ' . $off . ' switched-off code(s) of fields (do not work) — off: true shows them' . "\n" : '';
         if (!$found) {
-            return $out . $offNote . 'nothing is found: try a part of the name, without word, other scopes (in), regex: true for alternatives ("emailSend|notificationSend")' . "\n";
+            return $out . $offNote . $this->cyclesNote . 'nothing is found: try a part of the name, without word, other scopes (in), regex: true for alternatives ("emailSend|notificationSend")' . "\n";
         }
         $byTable = [];
         foreach ($found as $code) {
@@ -326,7 +579,7 @@ class MCPCodeSearch
             $byTable[$name] = ($byTable[$name] ?? 0) + 1;
         }
         $out .= 'by table: ' . implode(', ', array_map(fn($n, $c) => $n . ' ' . $c, array_keys(array_slice($byTable, 0, 40)), array_slice($byTable, 0, 40)))
-            . (count($byTable) > 40 ? ', … (' . count($byTable) . ' tables)' : '') . "\n" . $offNote
+            . (count($byTable) > 40 ? ', … (' . count($byTable) . ' tables)' : '') . "\n" . $offNote . $this->cyclesNote
             . 'lines: «N:» — a matching line, «N-» — a line around it (context); the whole code — the call of «open»' . "\n";
 
         $page = array_slice($found, $offset, $limit);

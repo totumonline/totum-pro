@@ -35,7 +35,7 @@ class MCPMarkdown
         'date' => 'date — "Y-m-d", datetime — "Y-m-d H:i"',
         'button' => 'button — no value: press with click_button',
         'link' => 'link→table.field (shortcut) — read-only value of the field of another table, the type before it is the type of that field',
-        'text' => 'text — multiline text; cut in read_table, full value: get_value',
+        'text' => 'text — multiline text; cut in read_table, full value: get_value (lines: true — with numbers of lines); a part of it is changed with edit_text',
         'comments' => 'comments — writing a text adds a new comment, {"edit_last": "text"} edits your own last comment (if nobody has written after it); all comments: get_value. '
             . '"(N, unread M)" — M comments are not read by you (web underlines the cell): get_value / get_cell show them as #unread and mark them as read like web, '
             . 'mark_comments_read — mark as read without opening',

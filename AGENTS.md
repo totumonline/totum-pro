@@ -6,7 +6,7 @@ Documents for agents — in the repo and on every server (the server links are r
 | this file: the project, working with Totum over MCP | `AGENTS.md` | `https://<host>/AGENTS.md` |
 | creator view of MCP: tree, tables, fields (`--creator=true` / header `TTM-Creator: true`) | [CREATOR.md](CREATOR.md) | `https://<host>/CREATOR.md` |
 | documentation of Totum: syntax, functions, fields, tables, interface | [docs/DOCS.md](docs/DOCS.md) | `https://<host>/docs/DOCS.md`, articles `https://<host>/docs/<lang>/totum/<page>.md` |
-| architectural patterns of Totum codes — required reading before development | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | `https://<host>/docs/ARCHITECTURE.md` |
+| architectural patterns of Totum codes — required reading before development: read it whole and **make notes of it in your own internal memory before you start the work** | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | `https://<host>/docs/ARCHITECTURE.md` |
 | patterns of building systems (structure of tables, fields, recalculations; examples of B2M) — before designing tables | [docs/ru/patterns/patterns.md](docs/ru/patterns/patterns.md) | `https://<host>/docs/ru/patterns/patterns.md` |
 
 Over MCP the documentation is read without internet requests: `search_docs` / `read_docs` (see "Documentation (search_docs, read_docs)").
@@ -22,7 +22,7 @@ CLI: `php bin/totum <command>` (Symfony Console), schemas: `php bin/totum schema
 - Creator view (`--creator=true` / HTTP header `TTM-Creator: true`, users with the role Creator only) — see [CREATOR.md](CREATOR.md).
   It also has the debug of calls: parameter `debug` (calculation log, rollback, dry run of external actions — `totum\common\DryRun`) and the tool `exec_code`,
   the search through all the codes `search_codes` (`MCPCodeSearch`), the search through the settings of tables and fields `search_settings` and `role_usage`
-  (`MCPSettingsSearch`) and the method of testing a system the agent does not know (CREATOR.md "Testing an unknown system").
+  (`MCPSettingsSearch`), the history of the codes of fields and tables with diffs `codes_history` (`MCPCodesHistory`, written by the core — `totum\common\logs\CodesHistory`) and the method of testing a system the agent does not know (CREATOR.md "Testing an unknown system").
 - Output of tools is markdown only (see MCPMarkdown).
 - One `tools/call` at a time for an account (`MCPCallLock`, in `MCPServer::callTool` — HTTP and stdio together): parallel calls wait in a queue of 5, the rest are rejected, see "One request at a time".
 
@@ -299,6 +299,25 @@ Pass the same filters and `fields` while paging. Row order is the same as in web
 ```
 `get_row` — a row as a card with uncut values. `get_value` — full text, all comments, list of files. A params field needs no `id`.
 
+### Long texts by lines (get_value with lines, edit_text) — `MCPTextEdit`
+A part of a long text is read and changed without sending the whole of it and without a local copy. Texts: fields of the type `text` (codes in rows too), Data fields (`listRow` — as pretty JSON),
+in the creator view — the text settings of `data_src` of `tables_fields` (`setting`: `code`, `codeAction`, `format`, `help`…).
+```json
+{"name": "get_value", "arguments": {"table": "orders", "field": "notes", "id": 101, "lines": true}}
+{"name": "get_value", "arguments": {"table": "orders", "field": "notes", "id": 101, "lines": true, "from": 120, "to": 180}}
+{"name": "edit_text", "arguments": {"table": "orders", "field": "notes", "id": 101, "edits": [{"old": "20 days", "new": "30 days"}]}}
+{"name": "edit_text", "arguments": {"table": "orders", "field": "notes", "id": 101, "hash": "33583213",
+  "edits": [{"lines": "5-7", "new": "one line instead of three"}, {"after": 12, "new": "a new line"}, {"lines": "20"}], "dry_run": true}}
+```
+- `get_value` with `lines`: the header `… · lines 9 · hash 33583213` and the lines `5→text` (`5→` is not a part of the text; at most 2000 lines, the next — `from`).
+- `edits` — one of the two ways in a call:
+  - fragments `{"old", "new"}` — `old` is the exact text (with its tabs and line breaks) found **once**, otherwise an error; `"all": true` — all the occurrences; `"new": ""` deletes; applied one after another;
+  - lines `{"lines": "5-7", "new"}` (without `new` — delete them) and `{"after": 5, "new"}` (`0` — to the beginning). All the numbers are of the text **as it was read**, they do not move because of the other edits of the call. `hash` is required.
+- `hash` — of the last reading or of the answer of the last `edit_text`: the text was changed since then → an error, nothing is saved, read again. With fragments it is optional.
+- Saved like `edit`: rights, blocks, `updated` of strict tables, action codes. Only one text in a call. A Data field must stay a valid JSON, otherwise an error.
+- The answer: the number of lines, the new hash and `## Diff`; `the stored text differs from the sent one` — a code or a format of the field changed it. `dry_run: true` — only the diff.
+- Other types (`string`, `number`, `comments`…) — the usual `edit`.
+
 ### One cell — like right click in web
 ```json
 {"name": "get_cell", "arguments": {"table": "orders", "field": "comment", "id": 101}}
@@ -387,6 +406,7 @@ Test table: `mcp_test_search` (`value` — Data with setFieldParams by `kind`, `
   "reset": {"rows": {"101": ["discount"]}, "params": ["total"]},
   "updated": "1621071962"}}
 {"name": "edit", "arguments": {"table": "orders", "rows": {"101": {"amount": 300}}, "dry_run": true}}
+{"name": "edit_text", "arguments": {"table": "orders", "field": "notes", "id": 101, "edits": [{"old": "20 days", "new": "30 days"}]}}   (a part of a long text — see "Long texts by lines")
 {"name": "add_row", "arguments": {"table": "orders", "insert_hash": "i-b233…"}}                             (correct way — see "Insert row")
 {"name": "add_row", "arguments": {"table": "orders", "data": {"name": "Order 5", "status": "new"}}}         (direct insert — shortcut)
 {"name": "add_row", "arguments": {"table": "orders", "data": {"name": "Order 5"}, "dry_run": true}}
@@ -403,6 +423,7 @@ Test table: `mcp_test_search` (`value` — Data with setFieldParams by `kind`, `
 ```
 - `rows` — row columns `{"id": {field: value}}`, `params` — params and footer fields. Filters are not passed here — only in `filters`.
 - Values: select — key (multiple — array of keys), date `Y-m-d` / datetime `Y-m-d H:i`, checkbox `true`/`false`, number — number, comments — text of a new comment, listRow — array.
+- Multiple selects and lists are written whole: read the value right before the change and write it at once — somebody may have changed it since your last reading.
 - Comments (chat): a text adds a new comment; `{"edit_last": "new text"}` (in `edit` and `edit_panel`) edits the own last comment — like web, only if the last comment of the field
   is of the agent user (`MCPActionsTrait::mcpEditLastComment` → core `{value, editLastComment: old text}`, `Comments::modify` channel web, the comment gets the flag "edited").
   Otherwise `ERROR: … only your own comment can be edited, and only if it is the last one of the field`.
@@ -415,7 +436,7 @@ Test table: `mcp_test_search` (`value` — Data with setFieldParams by `kind`, `
 - `updated` — the code from the header of the previous answer. If somebody changed the table since then — error
   `Таблица "…" была изменена. Обновите таблицу для произведения изменений. (code N is not actual …) — re-read the table …` (the code of the table is not given in the error: re-read).
 - Strict tables (setting `actual` = `strong`, «Строгое»): web sends `tableData.updated` with every change and the core rejects a change over a change not loaded by the user
-  (`aTable::checkTableUpdated`). MCP (stateless) requires `updated` in the writes `MCPTools::STRICT_TOOLS` (edit, add_row, delete_rows, restore_rows, duplicate_rows,
+  (`aTable::checkTableUpdated`). MCP (stateless) requires `updated` in the writes `MCPTools::STRICT_TOOLS` (edit, edit_text, add_row, delete_rows, restore_rows, duplicate_rows,
   reorder_rows, recalc_rows) and in `edit_panel` with `save` (`MCPActionsTrait::mcpCheckUpdated` with `$required`): without it —
   `ERROR: Table … is in the strict mode of actuality … pass "updated" …`; header line `actual: strict — …`. insert_row / opening of panels / buttons are not checked (like web).
   The answer to a write has the new code — the next write passes it.
@@ -1103,4 +1124,5 @@ Text `ERROR: …` with `isError: true` — the action is not done, the transacti
 - Quick stdio call for tests: `printf '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"insert_row","arguments":{"table":"<table>"}}}\n' | php bin/totum mcp --user=agent`. The MCP server of the IDE session is a long-living stdio process: restart it after changes of the code.
 - HTTP mode of files without the password of the agent: a harness with `new MCPServer($Conf, fn($C) => MCPAuth::byLogin($C, 'agent'), true, 'https://<host>')`
   (links / upload_file), then `curl -sk -H 'Host: <host>' https://127.0.0.1/MCP/file/<token>` / `curl -sk -T file … /MCP/upload/<token>`.
+- Long texts: `get_value` with `lines` / `from` / `to`, `edit_text` with `debug` (creator view, rolled back) on a text field, a Data field (a broken JSON — error), `data_src` with `setting`; errors: an old `hash`, `old` not found / found twice, overlapping `lines`, a strict table without `updated`. Unit: `MCPTextEdit::apply`, `diff`.
 - GOM notifications can be checked with a debug subclass of `Conf` overriding `proGoModuleSocketSend` (log `method = tableUpdates`) and `getBaseDir()` (returns the totum dir, it is used for the socket path).
