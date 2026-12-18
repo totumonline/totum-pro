@@ -12,6 +12,7 @@ use totum\common\errorException;
 use totum\common\Field;
 use totum\common\FormatParamsForSelectFromTable;
 use totum\common\Lang\RU;
+use totum\common\logs\CodesHistory;
 use totum\common\Model;
 use totum\common\Totum;
 use totum\common\User;
@@ -191,6 +192,73 @@ class Actions
 
     }
 
+    /**
+     * The last versions of a code of a field (field_id + setting) or of a table (table_id + setting) for the comparison in the code editor
+     */
+    public function getCodeVersions()
+    {
+        if (!$this->isCreatorView()) {
+            return ['error' => 'It\'s Creator function'];
+        }
+        $versions = (new CodesHistory($this->Totum))->versions(
+            (int)($this->post['table_id'] ?? 0) ?: null,
+            (int)($this->post['field_id'] ?? 0) ?: null,
+            (string)($this->post['setting'] ?? '')
+        );
+        foreach ($versions as &$version) {
+            $version['dt'] = $version['dt'] ? $this->versionDate($version['dt']) : null;
+        }
+        unset($version);
+        return ['versions' => $versions];
+    }
+
+    /**
+     * As checkFieldVersions for a code of a table (table_id, setting) or of a field (field_id, setting). With field_id only — all the codes of the field
+     * at once ([setting => id] in lasts, [setting => code] in codes) and the hash of its settings: the panel of the field tells by it that they are changed
+     */
+    public function checkCodeVersions()
+    {
+        if (!$this->isCreatorView()) {
+            return ['error' => 'It\'s Creator function'];
+        }
+        $isFirst = !empty($this->post['first']);
+        $setting = (string)($this->post['setting'] ?? '');
+        $History = new CodesHistory($this->Totum);
+        $result = ['last' => null, 'now' => $this->versionDate()];
+
+        if ($fieldId = (int)($this->post['field_id'] ?? 0)) {
+            $lasts = $History->lastFieldVersionIds($fieldId);
+            $row = $this->Totum->getModel('tables_fields')->getAll(['id' => $fieldId], 'data_src')[0] ?? null;
+            $codes = [];
+            if ($isFirst && $row) {
+                $src = json_decode((string)$row['data_src'], true) ?? [];
+                foreach (CodesHistory::FIELD_CODES as $name) {
+                    $codes[$name] = is_string($src[$name]['Val'] ?? null) ? $src[$name]['Val'] : '';
+                }
+            }
+            if ($setting === '') {
+                return ['lasts' => (object)$lasts, 'hash' => $row ? md5((string)$row['data_src']) : null, 'now' => $result['now']] + ($isFirst ? ['codes' => (object)$codes] : []);
+            }
+            $result['last'] = $lasts[$setting] ?? null;
+            return $result + ($isFirst ? ['code' => $codes[$setting] ?? ''] : []);
+        }
+
+        $id = (int)($this->post['table_id'] ?? 0);
+        if ($id && in_array($setting, Totum::TABLE_CODE_PARAMS, true)) {
+            $result['last'] = $History->lastTableVersionId($id, $setting);
+            if ($isFirst) {
+                $result['code'] = (string)($this->Totum->getModel('tables')->getAll(['id' => $id], $setting)[0][$setting] ?? '');
+            }
+        }
+        return $result;
+    }
+
+    /* dates of the versions of a code: the format of the settings with a short year and the time; null — now in the time zone of php, as CodesHistory writes */
+    protected function versionDate(?string $dt = null): string
+    {
+        return date(str_replace('Y', 'y', $this->Totum->getConfig()->getSettings('dates_format') ?: 'd.m.Y') . ' H:i', $dt === null ? time() : strtotime($dt));
+    }
+
     public function getSchemaFormats()
     {
         return ['formats' => ['date' => $this->Totum->getConfig()->getSettings('dates_format') ?? 'd.m.Y'] + ($this->Totum->getConfig()->getSettings('numbers_format') ?? [])];
@@ -254,7 +322,7 @@ class Actions
     public
     function getNotificationsTable()
     {
-        $Calc = new CalculateAction('=: linkToDataTable(table: \'ttm__manage_notifications\'; title: "' . $this->translate('Notifications') . '"; width: 850; height: "80vh"; refresh: false; header: true; footer: true; topbuttons: false)');
+        $Calc = new CalculateAction('=: linkToDataTable(table: \'ttm__manage_notifications\'; title: "' . $this->translate('Notifications') . '"; width: 800; height: "80vh"; refresh: false; header: true; footer: true; topbuttons: false)');
         $Calc->execAction('KOD', [], [], [], [], $this->Totum->getTable('tables'), 'exec');
     }
 

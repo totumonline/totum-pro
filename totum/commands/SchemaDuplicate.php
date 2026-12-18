@@ -9,6 +9,7 @@ use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
 use totum\common\errorException;
+use totum\common\logs\CodesHistory;
 use totum\config\Conf;
 
 class SchemaDuplicate extends Command
@@ -20,7 +21,7 @@ class SchemaDuplicate extends Command
             ->addArgument('base', InputArgument::REQUIRED, 'Enter base schema name')
             ->addArgument('name', InputArgument::REQUIRED, 'Enter new schema name')
             ->addArgument('host', InputArgument::OPTIONAL, 'Enter new schema host for connect it in Conf.php')
-            ->addOption('no-logs', '', InputOption::VALUE_NONE, 'For not duplicating logs')
+            ->addOption('no-logs', '', InputOption::VALUE_NONE, 'For not duplicating logs (changes of data and history of codes)')
             ->addOption('users-off', '', InputOption::VALUE_NONE, 'For off all users except Creator (id = 1)')
             ->addOption('no-content', '', InputOption::VALUE_OPTIONAL, 'Enter table names separated by commas for not duplicating it\'s content')
             ->addOption('--restart-gom-false', '', InputOption::VALUE_NONE, 'Dont\'t restart go-module');
@@ -63,6 +64,7 @@ class SchemaDuplicate extends Command
         $exclude .= " --exclude-table-data='{$baseName}._bfl'";
         if ($input->getOption('no-logs')) {
             $exclude .= " --exclude-table-data='{$baseName}._log'";
+            $exclude .= " --exclude-table-data='{$baseName}." . CodesHistory::TABLE . "'";
         }
         if ($input->getOption('no-content')) {
             foreach (explode(',', $input->getOption('no-content')) as $tName) {

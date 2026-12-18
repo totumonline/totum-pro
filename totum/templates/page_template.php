@@ -3,11 +3,11 @@
     <script>App = {}</script>
     <link rel="stylesheet"
           type="text/css"
-          href="/css/libs.css?v=05e91a2">
-    <script src="/js/libs.js?v=2923e3e"></script>
+          href="/css/libs.css?v=9c01fb1">
+    <script src="/js/libs.js?v=d8c3c37"></script>
     <link rel="stylesheet"
           type="text/css"
-          href="/css/main.css?v=d012326">
+          href="/css/main.css?v=7bbe9a9">
 
     <?php
     if ($isCreatorView ?? null) { ?>
@@ -18,7 +18,7 @@
         <?php
     } ?>
 
-    <script src="/js/main.js?v=fa7fc14"></script>
+    <script src="/js/main.js?v=813112f"></script>
     <script src="/js/i18n/<?= $this->Config->getLang() ?>.js?14"></script>
     <script>App.lang = App.langs["<?= $this->Config->getLang() ?>"]</script>
 

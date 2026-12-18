@@ -9,6 +9,7 @@ use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
 use totum\common\configs\MultiTrait;
 use totum\common\errorException;
+use totum\common\logs\CodesHistory;
 use totum\config\Conf;
 
 class SchemaBackup extends Command
@@ -21,7 +22,7 @@ class SchemaBackup extends Command
             $this->addOption('schema', 's', InputOption::VALUE_REQUIRED, 'Enter dumping schema name');
         }
         $this->addOption('gz', '', InputOption::VALUE_NONE, 'Use for file gziping')
-            ->addOption('no-logs', '', InputOption::VALUE_NONE, 'For not duplicating logs')
+            ->addOption('no-logs', '', InputOption::VALUE_NONE, 'For not duplicating logs (changes of data and history of codes)')
             ->addOption('no-content',
                 '',
                 InputOption::VALUE_OPTIONAL,
@@ -72,6 +73,7 @@ class SchemaBackup extends Command
 
         if ($input->getOption('no-logs')) {
             $exclude .= " --exclude-table-data='{$schema}._log'";
+            $exclude .= " --exclude-table-data='{$schema}." . CodesHistory::TABLE . "'";
         }
         if ($input->getOption('no-content')) {
             foreach (explode(',', $input->getOption('no-content')) as $tName) {

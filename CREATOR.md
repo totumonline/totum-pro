@@ -7,7 +7,7 @@ over MCP — `read_docs {"setting": …}` / `{"field_type": …}` / `{"table_set
 The creator view gives the agent the admin layer of Totum: the navigation tree, tables and fields. The structure of Totum is the data of
 the system tables `tree`, `tables`, `tables_fields` — the agent changes it with the usual tools (`insert_row` + `add_row`, `edit`,
 `edit_panel`, `delete_rows`) like the creator does it with the panels of web. The creator view adds instructions, the tools
-`get_field_settings`, `search_codes`, `search_settings`, `role_usage`, `exec_code`, the section `## Creator view` of `get_table_schema` and the short form of the field settings (`data_src`).
+`get_field_settings`, `search_codes`, `search_settings`, `role_usage`, `codes_history`, `exec_code`, the section `## Creator view` of `get_table_schema` and the short form of the field settings (`data_src`).
 The structure is read with these tools — the agent does not need to read the database.
 
 ## Before development — required reading
@@ -15,15 +15,25 @@ The structure is read with these tools — the agent does not need to read the d
 > more than once with the same value and fix them with `~` (except the lines that depend on the element / iteration of `listReplace` / `while`) —
 > [docs/ARCHITECTURE.md#fix-lines](docs/ARCHITECTURE.md#fix-lines), MCP: `read_docs {"ref": "ARCHITECTURE#fix-lines"}`.
 
+**Read ARCHITECTURE whole (over MCP — also the next page by the `offset` of the answer) and make notes of it in your own internal memory before you start** (the memory your client keeps between sessions, or a notes file of the project):
+the rules in short with the anchors of the sections. Check every code you write or change against the notes; in a new session read the notes first.
+
 Before building tables or writing codes read:
 1. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (server: `https://<host>/docs/ARCHITECTURE.md`, MCP: `read_docs {"ref": "ARCHITECTURE"}`) — architectural patterns of Totum codes
    (the same line is in the instructions of the creator view, `MCPCreator::INSTRUCTIONS`). The main ones:
-   - **`~` on lines called several times with the same value** — extra important for performance. In `listReplace` and `while` do not fix lines
+   - **Layout of a code — from the result to the sources** (`code-layout`, required for all codes): `=:` is the first, under every line, one tab deeper, the lines it uses in the order it names them;
+     a source stands under the first line that names it, never above; a source shared by the line of a branch and the lines inside it — one more tab; in the zero column only the sections, common helpers and `catch:` (the last);
+     comments — only headings, explanations go to the answer to the user. Keep the layout of the codes of other people.
+   - **`~` on every line with a select and on every line called several times with the same value** — extra important for performance. In `listReplace` and `while` do not fix lines
      that depend on the current element / iteration: `~` keeps the first value for all the following ones.
    - **Totals of the previous rows** (`listSum` of `selectList` of all the previous rows of the client / date) in simple tables and cycles tables —
      a CRASH of the system UNDER LOAD: the query is slower with every new row. Make a field with `codeOnlyInAdd`: the previous value by one `select` + the current one.
    - **As few queries to the database as possible** (they are the most expensive): several `select` of different fields of the same row —
-     one `~row: selectRow(…; field: …; field: …)` and `$row[field]`; several `selectList` with the same `where` — one `selectRowList`.
+     one `~row: selectRow(…; field: …; field: …)` and `$row[field]`; several `selectList` with the same `where` — one `selectRowList`;
+     one task — one select of a table, then `listFilter` / `$rows[[field]]` / `listCount`. "Is there such a row" — `select`, not `selectList` (`exists-check`).
+   - **Many rows — one call** (`mass-writes`): `setList` (one value), `setListExtended` (different values by position, lists of the same length), `insertList`, `deleteList`; no `while` / `listReplace` with a write inside;
+     no write with an empty list (`where: 'id' != $ids` with an empty list finds all the rows).
+   - **Keys without quotes** — `$row[some_key]`, `$rows[[some_key]]` (Latin without spaces); a line break is `$#nl`, not `"\n"`; `=catch:` with a line `catch:` is a correct short form of `tryCatch`.
    - **Short lists — inline `` json`["short","lists"]` ``**, not a separate line with `listCreate`.
    - **Strings**: `` str`…` `` is written right in the parameter of the function, not in a separate line;
      in `` str`…` `` a space is added by `++`, not inside the quotes (`` str`"Счёт №" ++ #order_num + $#nl` ``);
@@ -37,7 +47,7 @@ Before building tables or writing codes read:
    - **Layout of `listReplace`**: the line of the source `list` has an additional indent — two tabs (important!), the lines of `action` — one tab, nested ones deeper:
      ```totum
      =: listReplace(list: $rows; action: "total" = $total; value: "row")
-     		rows: selectRowList(table: 'order_items'; field: 'id'; field: 'price'; field: 'quantity')
+     		~rows: selectRowList(table: 'order_items'; field: 'id'; field: 'price'; field: 'quantity')
      	total: $#row[price] * $#row[quantity]
      ```
    - **Several `action` of `listReplace` one after another**: the result of an `action` is passed to the next one through an intermediate `var`
@@ -80,7 +90,7 @@ Before building tables or writing codes read:
 ## Structure (system tables)
 | table | a row is | main fields |
 |---|---|---|
-| `tree` (id 4) | a branch of the navigation tree | `title`, `type` (empty — folder, `link`, `anchor`), `parent_id` (tree, empty — the top level), `ord`, `roles`, `default_table`, `link`, `icon` |
+| `tree` (id 4) | a branch of the navigation tree | `title`, `type` (empty — folder, `link`, `anchor`), `parent_id` (tree, empty — the top level), `ord`, `roles`, `default_table` (for a top folder also a shortcut of this folder: the negative id of its `anchor` row, `-40`), `link`, `icon` |
 | `tables` (id 1) | a table, id of the row = id of the table | `title`, `name` (`sysTranslit(title)`, `^[a-z][a-z0-9_]{2,30}$`, not editable), `type`, `tree_node_id`, `sort`, roles, codes `default_action` / `row_format` / `table_format` / `on_duplicate`, … |
 | `tables_fields` (id 2) | a field | `table_id`, `category`, `title`, `name` (from title with the prefix of the category: `h_` param, `fl_` filter, `f_` footer; not editable), `ord`, `data_src` (settings, type `fieldParams`), `version` (calcs tables, set by its code), `data` (calculated from data_src) |
 
@@ -158,8 +168,25 @@ a new row — the defaults of the panel. `table_id` must be known (the row or th
 - `null` — switch off (checkbox — false; required settings — error);
 - `{"Val": …, "isOn": bool}` — raw state (e.g. `{"isOn": true}` switches on with the kept value);
 - `"type": "<type>"` — another type, the list of settings is rebuilt (common settings keep their values).
+- a part of a long code — `edit_text` with `setting` (see "Saving codes and data"), not the whole code by `edit`.
 Errors (nothing is saved): unknown setting / not of the type / not for this category or table type; a setting set while its parent is off
 (`prefix works only when currency is on — set currency too (true)`); wrong kind of a value / not one of the values.
+
+### Saving codes and data
+- Codes and data are saved with `edit` / `edit_text` (new rows — `insert_row` + `add_row`). **`exec_code` is for test runs, not for saving** with `commit: true`:
+  it hides what exactly is written and goes around the usual way of a change (the checks, the diff, the answer with the changed rows).
+- **A part of a code or of a long text — `edit_text`**: no need to copy the text to a local file, change it there and send the whole of it back. Read with numbers of lines, change by fragments or by numbers,
+  look at the diff of the answer (the rules of `edits` and `hash` — [AGENTS.md](AGENTS.md) "Long texts by lines"):
+  ```json
+  {"name": "get_value", "arguments": {"table": "tables_fields", "field": "data_src", "id": 530, "setting": "codeAction", "lines": true}}
+  {"name": "edit_text", "arguments": {"table": "tables_fields", "field": "data_src", "id": 530, "setting": "codeAction", "dry_run": true,
+    "edits": [{"old": "\t~row: select(", "new": "\t~row: selectRow("}]}}
+  {"name": "edit_text", "arguments": {"table": "tables", "field": "row_format", "id": 63, "hash": "8d9da72a", "edits": [{"lines": "3-4", "new": "\tblock: true"}, {"after": 7, "new": "f2=: …"}]}}
+  ```
+  `setting` — any text setting of the panel (codes, `help`, html, json). A switched-off setting stays off (the answer says so) — switch it on with `edit` `{"data_src": {"<setting>": {"isOn": true}}}`.
+- A whole value by `edit` — read the current one, send the new one whole, keep the tabs and the indents.
+- Multiple selects (e.g. the lists of tables of a role) are saved whole: read, change and write one right after another, from the value you have just read.
+- **The user may change tables and codes at the same time.** Read the source again before a change and before you say "there is no such thing here".
 
 ### Reading
 - `get_field_settings` (creator view): `{"table": …, "field": …}` or `{"id": <row of tables_fields>}` — the current settings; `{"table": …, "type": …, "category": …}` — the defaults of a new field;
@@ -185,7 +212,7 @@ Every tool with `table` (creator view, not `get_field_settings`) has `debug`; wi
 {"name": "edit", "arguments": {"table": "orders", "rows": {"12": {"status": "done"}}, "debug": true}}
 {"name": "click_button", "arguments": {"table": "orders", "field": "send", "id": 12, "debug": {"log": ["a"], "on_block": "skip"}}}
 {"name": "exec_code", "arguments": {"table": "orders", "id": 12, "code": "=: emailSend(to: #email; title: \"Order\"; body: #name)"}}
-{"name": "exec_code", "arguments": {"table": "orders", "code": "=: listSum(list: $l)\nl: selectList(table: 'orders'; field: 'sum'; where: 'client' = $#c)", "vars": {"c": 5}}}
+{"name": "exec_code", "arguments": {"table": "orders", "code": "=: listSum(list: $l)\n\t~l: selectList(table: 'orders'; field: 'sum'; where: 'client' = $#c)", "vars": {"c": 5}}}
 ```
 `debug` = `true` (the defaults) or an object (`MCPLog`):
 | key | default | meaning |
@@ -199,7 +226,7 @@ Every tool with `table` (creator view, not `get_field_settings`) has `debug`; wi
 | `help_mocks` | `true` | blocked actions take the `mock` lines of `<agent>` of the help of the field of the code (off with `commit: true`) |
 | `log_limit` | 300 | lines of the log (max 2000) |
 
-Kinds (the guard `Calculate::dryRunAllows` in the functions, before the external part):
+Kinds (the guard `Calculate::dryRunReplaced` in the functions, before the external part):
 | kind | functions |
 |---|---|
 | `email` | `emailSend`, `notificationSend` (eml) |
@@ -212,7 +239,11 @@ Kinds (the guard `Calculate::dryRunAllows` in the functions, before the external
 | `schema` | `schemaGzStringUpload` (psql), `schemaUpdate` (restart of GOM on end) |
 | `gom` | `checkGomDaemonds` |
 Not guarded (undone by the rollback): DB writes, files of file fields and GOM `tableUpdates` (`Sql::addOnCommit`), indexes (`proIndexAdd`, trigram — DDL in the transaction).
-Not undone anyway: sequences of ids (rolled back adds leave gaps).
+**Not undone and not blocked:**
+- sequences of ids (rolled back adds leave gaps);
+- `globVar(name; value)` — writes outside the transaction, the value **stays** after the rollback. Test with a separate name and set it to `""` after;
+- functions of the project `ext…` (own PHP, `read_docs {"ref": "function-extension"}`) — they are **really done** (files, requests) and are not in the journal of external actions.
+  Before a test check that no code of the chain calls them (`search_codes {"q": "\\bext\\w+\\(", "regex": true}`); if they write files, keep copies.
 
 Answer:
 ```
@@ -252,7 +283,7 @@ there when it creates / changes such a field.
 
 Implementation:
 - core: `totum\common\DryRun` (kinds, `check` → done / skipped / stop, journal; after a stop everything is blocked — a stop swallowed by a code still ends the run),
-  `DryRunStopException extends criticalErrorException` (catch sections of code lines rethrow it, `tryCatch` too), `Totum::setDryRun/getDryRun`, `Calculate::dryRunAllows`.
+  `DryRunStopException extends criticalErrorException` (catch sections of code lines rethrow it, `tryCatch` too), `Totum::setDryRun/getDryRun`, `Calculate::dryRunReplaced`.
   Without `setDryRun` (web, API, crons) the guards do nothing.
 - MCP: `MCPLog` (options, `apply` — `setCalcsTypesLog` + `setDryRun` right after `new Totum`: types set after the first `getTable` do not log that table),
   `MCPTools::debugCall` (the answer is made before the rollback — `Sql::transactionRollBack` terminates the db connection; `isRolledBack` → `MCPServer` takes a clean config,
@@ -277,8 +308,10 @@ A grep through all the codes of the schema (creator view, read-only, `MCPCodeSea
 |---|---|
 | `q` | text, case and ё/е insensitive, matched by lines; `regex: true` — PCRE without delimiters; `word: true` — not a part of a longer name (`status` finds `#status`, `'status'`, not `status_id`) |
 | `external` | only codes with external calls (`DryRun::externalCalls`: the functions of the kinds of debug, `exec` with `ssh:`); without `q` the lines of the calls are shown; fields have `external: <function> (mock / no mock)` — mocks in the help |
-| `in` | scopes, default all: `fields` — code settings of data_src (the settings of kind `code` of the panel: `code`, `format`, `codeChart`, `codeAction`, `codeSelect`, `treeViewCode`, `selectTableAction`); `tables` — `Totum::TABLE_CODE_PARAMS` of the rows of `tables`; `data` — values of text fields with `textType` totum in rows (columns) and params of simple / cycles tables: `crons`, `notification_codes`, `ttm__custom_functions`, `ttm__remotes`, `ttm__daemons`, `ttm__openid`, `settings`… (not `tables` / `tables_fields` — they are the scopes above; tmp / calcs / globcalcs keep no rows of their own) |
+| `in` | scopes, default all: `fields` — code settings of data_src (the settings of kind `code` of the panel: `code`, `format`, `codeChart`, `codeAction`, `codeSelect`, `treeViewCode`, `selectTableAction`); `tables` — `Totum::TABLE_CODE_PARAMS` of the rows of `tables`; `data` — values of text fields with `textType` totum in rows (columns) and params of simple / cycles / globcalcs tables: `crons`, `notification_codes`, `ttm__custom_functions`, `ttm__remotes`, `ttm__daemons`, `ttm__openid`, `settings`… (not `tables` / `tables_fields` — they are the scopes above; tmp tables keep no rows of their own; calcs tables — only with `cycles_table`) |
 | `table` | only the codes of this table: its fields, its table codes, its rows (data) |
+| `cycles_table` | search **inside the cycles** of this cycles table (id or name) and only there: the values of the text fields with `textType` totum of its calcs tables, see below; `table` — only this calcs table |
+| `cycle` | with `cycles_table`: only these cycles (id or a list) |
 | `settings` | only these codes (fields and tables, no data) |
 | `off` | also switched-off codes of fields (`isOn` false, kept in data_src, do not work); without it the answer counts them: `also in N switched-off code(s)` |
 | `context` | lines around a matching line (0–5) |
@@ -292,7 +325,7 @@ lines: «N:» — a matching line, «N-» — a line around it (context); the wh
 
 ## ttm__ldap_settings «Настройки LDAP» · simple · id 43
 ### ttm__ldap_settings.h_generate_cron «Сгенерировать cron» · param button · field id 530 · codeAction (click)
-open: get_value {"table":"tables_fields","field":"data_src","id":530} · settings — get_field_settings {"id":530}
+open: get_value {"table":"tables_fields","field":"data_src","id":530,"setting":"codeAction","lines":true} · settings — get_field_settings {"id":530}
 ~~~
 3: 	sel: select(table: 'crons'; field: 'id'; where: 'name' = "ttm__ldap_cron")
 …
@@ -303,6 +336,15 @@ open: get_value {"table":"tables_fields","field":"data_src","id":530} · setting
 - a field: `table.field «title» · category type · field id N · setting (triggers of codeAction: add / change / delete / click; buttons — click)`, `version vN (default)` of calcs tables,
   `OFF` for switched-off codes; a table code: `table · table code default_action`; data: `crons row 5 «name» · data: code` (the title — main field or name / function_name / title / path_code / table_name);
 - `open` — the tool call that shows the whole code; at most 20 matching lines per code, long lines (> 300) are cut around the match.
+- **Codes inside cycles** — text fields with `textType` totum of calcs tables have their own value in every cycle; it may be a big read, so the usual search does not touch them. When the schema has such fields
+  its answer says so (also when nothing is found): `NOT searched — codes inside cycles … → search_codes {…}` — the fields by cycles tables, the number of cycles and the ready call.
+  **No results do not prove that a name is not used until these calls are made too**:
+  ```json
+  {"name": "search_codes", "arguments": {"q": "'orders'", "cycles_table": "projects"}}
+  {"name": "search_codes", "arguments": {"q": "'orders'", "cycles_table": "projects", "table": "project_plan", "cycle": [12, 15]}}
+  ```
+  Only the values inside the cycles are searched then (no `settings`, `in` — nothing or `data`). The same code of a field in several cycles / rows is one code: `the same code in 37 more: cycle 13, …`.
+  Globcalcs tables have one value — they are searched by the usual search.
 - Static text search: a code built at run time (`exec(code: $var)`, `exec(code: 'other_field')`, `$#ntn` — the current table) is not found by the name of its target —
   search the names of the fields / variables too; a call `specName(…)` of a custom function hides its external calls — they are in the data of `ttm__custom_functions`.
 
@@ -352,6 +394,47 @@ multi-line codes — the first line + `(N lines)`. `fields by table` — when mo
   (`MCPCodeSearch::roleCodes`: `require` — patterns of the whole code; a list of roles may be on another line), up to 3 lines per code: lines with the check and the number first.
   The number may be not the role; a list of roles in a variable / another field is not found — `search_codes {"q": "$#nr"}`.
 Sections are cut at 300 lines with the call of the rest.
+
+## History of codes (codes_history)
+Every change of a code of a field (`code`, `codeSelect`, `codeAction`, `format`, `codeChart`, `treeViewCode`, `selectTableAction`) or of a table (`default_action`, `row_format`, `table_format`, `on_duplicate`)
+is recorded with the code before and after it — whoever makes it: web, an agent, a code, an update of Totum.
+```json
+{"name": "codes_history", "arguments": {"table": "orders"}}
+{"name": "codes_history", "arguments": {"table": "orders", "field": "status", "setting": "codeAction", "diff": true}}
+{"name": "codes_history", "arguments": {"user": "agent", "from": "2026-12-16", "limit": 100}}
+{"name": "codes_history", "arguments": {"q": "specOldFunc"}}
+{"name": "codes_history", "arguments": {"id": 12}}
+{"name": "codes_history", "arguments": {"id": 12, "text": "old"}}
+```
+- The list — a line per change, the newest first: `#12 · time · login (source) · add / change / delete · table.field · setting · field id · +3 −1 · switched off`; `diff: true` — with the diffs.
+  Source: `web`, `agent` — the interface of the user, `update <name>` — an update of a schema. `q` — the changes that **added or removed** the text (a code that only has it is not found).
+- `id` — the diff of one change and whether the code is the same now; with `text` — the whole code before (`old`) / after (`new`). A code is returned by the usual save (`edit` of `data_src`), it is a new record.
+- Before you change a code that somebody else works with, look at its last changes; after your work show the user the list of your changes (`user`, `from`).
+- Codes of deleted fields and tables stay in the history (`table` — the name or id of the deleted one).
+- Not recorded: other settings of fields and tables, codes in rows of tables (`crons`, `notification_codes`, `ttm__custom_functions`…), changes of line ends only, empty codes (`=:`) and the switched-off defaults of a new field,
+  the installation of a new schema, everything before the history appeared.
+
+Implementation: `totum\common\logs\CodesHistory`, called by the models `TablesFields` and `Table` (`insertPrepared`, `update`, `delete`) and `TotumInstall::updateSysTablesRows` (writes past the model) in the transaction of the change:
+a rollback (`debug` too) drops the records. The rows are in the db table `_codes_history` — not a table of Totum, codes have no access to it; it is created by the first record
+(`to_regclass` — an error of a query would break the transaction; an advisory lock for two first records at the same time). It is in the backups, except the ones without logs (`--no-logs` of `schema-backup` / `schema-duplicate`, `schemaGzStringGet` without `withlog`): only the empty table is there; it is not cleaned. The answer of the tool — `MCPCodesHistory`, the diff — `MCPTextEdit::diff`.
+
+People with the role Creator see the same history in the code editor: the eye beside "expand" and in the header of the code window compares the code with one of its last 20 versions (a double click on the eye, or Alt + double click on a cell of a text field — with the last saved code) (`getCodeVersions` of `Table\Actions`, `CodesHistory::versions`;
+front — `App.codeHistory.js`). So after a change of a code you can tell the user to look at it there.
+The other text fields with a code (totum, html, css, javascript, xml, markdown) have the same eye in any table, its versions are from the log of manual changes of the field (`getFieldVersions`, `ActionsLog::getVersions`):
+it is seen by everybody who has the button "Log" of the field; a change by a code without `log:` is not there, only the saved value is shown on top.
+While a text field of the type totum is open for editing, the editor asks with the period of `periodicity` (table `settings`) if the code is changed by somebody else (`checkFieldVersions`, for the codes in the table `tables` `checkCodeVersions`)
+and shows your login and the time; by a click your code comes to the editor and is compared with what the user had there. So the user sees your change without reopening the field, if it is in the log.
+
+The same watch works in the code windows of fields and tables and in the settings of a field. The settings (`data_src`) have no versions, so their change is seen by a hash (`checkCodeVersions` with `field_id` only). When the settings are saved from the web, only what was changed in the form is put over the settings that are in the database at that moment; if the type of the field was changed, the whole form is saved. The button "Take the settings" in the form appears when somebody else changed them and fills the form with the saved ones; under every changed setting there is its value in the database with its own button "Take" (a changed code has only its notice)
+
+## System tables and roles
+- **Do not change the settings of the tables of the category System** (pagination, indexes, their fields): an update of Totum writes them over (except the fields held by `h_held_fields`,
+  `read_docs {"ref": "update#held-fields"}`). The rows of these tables are data, an update keeps them (e.g. the rows of `ttm__custom_indexes`).
+- The exception is the lists of roles (`edit_roles`, `read_roles`, `tree_off_roles`…): an update does not touch them. They are managed **from the table `roles`** — the fields `tables`, `tables_read`, `tree_off`.
+- Deleting a role (ask the user first):
+  1. `role_usage {"role": N}` — the users with the role, the codes with `$#nr`, the lists of roles in the fields (`webRoles`, `editRoles`…); move or clear them.
+  2. Clear the lists of tables in its row of `roles`: `tables`, `tables_read`, `tree_off`, `one_cycle_tables`, `favorite`, `tmp_for_favorites`, `redirect_table_in_roles` — **one field per one `edit`** (their action codes change other tables).
+  3. Only then delete the row. Otherwise `id #deleted` stays in the settings of the tables.
 
 ## Testing an unknown system
 The agent did not write the system and does not know what a change does. Order: map the codes with `search_codes` / `get_table_schema`, then reproduce with `debug` (rolled back),
@@ -409,20 +492,23 @@ The same tool the user would use, with `debug` — the whole chain runs (codes, 
 - Before saving: `exec_code` with the new text in the context of the table / row (`id`) — `#field` of the row, `$#…` vars. An action code — as is;
   a calculated code (`code` of a field) — its value is the result (`exec_code` runs it as an action code: the functions of formats — `setFormat`… — are not there:
   a format is checked after the save with `read_table` + `styles: true` / `debug: {"log": ["f"]}`).
-- Save it (`edit` of `data_src` of tables_fields) — then repeat the dry run of step 3 with the real flow of the user. A save of structure with `debug` is rolled back too — the next calls do not see it.
+- Save it (`edit_text` / `edit` of `data_src` of tables_fields) — then repeat the dry run of step 3 with the real flow of the user. A save of structure with `debug` is rolled back too — the next calls do not see it.
 - After a change: `search_codes` of the name of a changed field / table / variable — the other codes that use it.
 
 ### 5. For real
 Only when the user agrees: `debug: {"commit": true}` (saved if nothing blocked was met; external actions still blocked unless `allow`), then `allow: [kind]` / without `debug`
-for real external actions. Not undone by the rollback anyway: sequences of ids (gaps), see "Debug" — the guards and what is not guarded.
+for real external actions. Not undone by the rollback anyway: sequences of ids (gaps), `globVar`, `ext…` functions, see "Debug" — the guards and what is not guarded.
 
 ## Implementation
 - `MCPAuth::CREATOR_HEADER`, `isFlagOn`, `checkCreator`; `MCPServe` option `--creator`; `MCPController` header → 403; `MCPServer(…, $creator)`; `MCPTools(…, $creator)`.
 - `MCPCreator` — instructions, `fieldSettingsAnswer`, `writeValues`, `checkWrite`, `describeFieldValue`, `schemaSection`. Field settings are converted and the restrictions are
   checked in every mode (not only creator view): they keep the system tables consistent; the view adds only tools, instructions and the schema section.
 - `MCPFieldSettings` — `available`, `build`, `states`, `effective`, `summary`, `values`, `codeSettings` (the settings of kind `code` of the panel).
+- `MCPTextEdit` — the texts of `get_value` with `lines` and of `edit_text`: `numbered`, `hash`, `apply` (fragments / numbers of lines), `diff` (unified, by lines); `MCPCreator::settingText` — a text setting of data_src.
 - `MCPCodeSearch` — `search_codes`: the rows of `tables` / `tables_fields` / `calcstable_versions` are read by models (all the schema, the creator has all rights), the data — `getModel(<table>)`
   for every column with `textType` totum, params — from `header` of the row of `tables`; matched by lines in PHP (`pattern`: `\x01` delimiters, ё/е, word — `(?<![\p{L}\p{N}_])`).
+  `cycles_table` — `searchCycles` / `cyclesCodes`: the needed fields are cut out of the json `tbl` by SQL, 100 cycles in a query, not deleted cycles and rows; the fields — by the version of the table in the cycle
+  (`calcstable_cycle_version`); only the matching codes are kept, one per field and text. `cyclesNote` — the note of the usual search and of `role_usage`.
   Sort keys of all the scopes have the same length (PHP compares arrays by count first). `get_field_settings` / `search_codes` are not blocked by `checkOneCycle` (structure, not the data of the cycle).
 - `MCPSettingsSearch` — `search_settings`, `role_usage`, `get_field_settings` of several fields: the rows of `tables` (`*`, the values of `{"v": …}` of the columns of the field list of `tables`),
   `tables_fields` (data_src), `calcstable_versions`, `roles`, `tree`, `users` are read by models; the states of the fields — `MCPFieldSettings::states` (+ `type`), `all` — the names of all the settings.
@@ -451,10 +537,15 @@ for real external actions. Not undone by the rollback anyway: sequences of ids (
   `word` (`status` ≠ `status_id`), `regex` (`table:\\s*'crons'`; `"("` — error), `table` of a calcs table (`version v1 (default)`), `in: ["data"]` (rows titled by name / function_name),
   `settings` + `off` (the count of switched-off codes), `context`, `offset` beyond the end, errors of `in` / `settings` / without `q` and `external`; without `--creator` — unknown tool.
   Unit (reflection, `newInstanceWithoutConstructor`): `pattern` + `matchLines` (ё/е, word, empty codes `=:` / `f1=: `), `linesText` (context, `…` gaps, a line > 300 cut around the match).
+- search_codes inside cycles (there are no such fields in the system: a harness in a transaction with a rollback — `textType` totum for a param and a column of a calcs table, codes in `tbl` of two cycles):
+  the note of the usual search and of `role_usage`, `cycles_table` by name / id, the same code in two cycles, a deleted row, `cycle`, `table`, another version of the table in a cycle, a globcalcs table,
+  errors (not a cycles table, a calcs table of another cycles table, an unknown cycle, `cycle` without `cycles_table`, `settings`), 5000 cycles of 100 rows (memory).
 - search_settings: `{"setting":"*","op":"contains","value":"1"}` (tables with `edit_roles`, fields `webRoles on`, the count of switched-off), `off: true` + `show`
   (`off: ["1"]`, `hidden`), `{"field_type":"button","setting":"pressableOnOnlyRead","op":"off"}` (scope fields by the filter), `{"scope":"tables","setting":"pagination","value":"0/0"}`,
   `cycles_access_type` `not_empty`, `like` (a part / `%`), `category` by title, `table` as a list + `versions`, `offset` beyond the end; errors: an unknown setting (lists of names),
   `op` without `value`, `scope`, `category`, `show: "*"`, a setting of tables with `field_type`; without `--creator` — unknown tool.
+- codes_history: a harness in a transaction with a rollback — a setting that is not a code (no record), a code, line ends only (no record), switching off, a table code, a title of a table (no record), a new table and field,
+  deleting them (the codes are kept), `CodesHistory::setSource` install (no record) / update, `updateSysTablesRows`; the filters, `diff`, `id`, `text`, a deleted table by its name; after the rollback there is no `_codes_history`.
 - role_usage: `{"role": 1}` / by title (all the sections, the fields that work + the count of the switched-off), an unknown role (the list of roles).
 - get_field_settings: `{"table":"users","fields":"*","settings":[…],"limit":6}` (columns, paging), `{"ids":[…, 99999],"field_category":"column"}` (not found), without `settings`.
 - exec_code: a short result inline, `selectRowList` of `tables_fields` (> 5000 chars: `.json` in the folder of the agent + the beginning), `result_file: true`;

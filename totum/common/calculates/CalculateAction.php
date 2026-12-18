@@ -24,6 +24,7 @@ use totum\common\errorException;
 use totum\common\Field;
 use totum\common\FormatParamsForSelectFromTable;
 use totum\common\Lang\RU;
+use totum\common\logs\CodesHistory;
 use totum\common\Model;
 use totum\common\Totum;
 use totum\common\TotumInstall;
@@ -328,6 +329,7 @@ class CalculateAction extends Calculate
         $exclude = "--exclude-table-data='{$schema}._tmp_tables'";
         if (empty($params['withlog'])) {
             $exclude .= " --exclude-table-data='{$schema}._log'";
+            $exclude .= " --exclude-table-data='{$schema}." . CodesHistory::TABLE . "'";
         }
         if (empty($params['withbfl'])) {
             $exclude .= " --exclude-table-data='{$schema}._bfl'";

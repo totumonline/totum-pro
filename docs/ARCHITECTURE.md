@@ -4,7 +4,11 @@ Patterns that a creator (a person or an agent) must follow when writing Totum co
 Read it before development, together with the sections of the functions you use (`read_docs {"function": …}`).
 The language of the codes is described in the documentation ([DOCS.md](DOCS.md), page `syntax`); this file is about how to write them well.
 
-- Repo: `docs/ARCHITECTURE.md`. Server: `https://<host>/docs/ARCHITECTURE.md`. MCP: `read_docs {"ref": "ARCHITECTURE"}`, a pattern — `{"ref": "ARCHITECTURE#<anchor>"}`.
+> **AGENT: read this file whole and make notes of it in your own internal memory BEFORE you start the work** (the memory that your client keeps between sessions;
+> no such memory — a notes file of the project). Write down the rules in short with the anchors of the sections, then check every code you write or change against the notes.
+> In a new session read the notes first; open the file again when a rule is not clear or the file was changed.
+
+- Repo: `docs/ARCHITECTURE.md`. Server: `https://<host>/docs/ARCHITECTURE.md`. MCP: `read_docs {"ref": "ARCHITECTURE"}` (several pages — go on with the `offset` of the answer), a pattern — `{"ref": "ARCHITECTURE#<anchor>"}`.
 - A new pattern — a heading `## <a name="<anchor>"></a> …` (the anchor is unique in the file).
 - **Priority.** Examples of the documentation, the training course and the how-to may be written in other ways (they are left as they are).
   When they differ from this file, **the patterns of this file have priority** — write new codes by them.
@@ -12,6 +16,67 @@ The language of the codes is described in the documentation ([DOCS.md](DOCS.md),
 - This file is about writing codes. How a system is put together from tables, fields, settings and codes (tabs of cycles, tree anchors, stored fields and their recalculation,
   process variables, background calculations, autofill, `exec` of a field) — the section `patterns` of the docs with the examples of the B2M platform:
   `docs/ru/patterns/patterns.md`, MCP: `read_docs {"ref": "patterns/patterns"}`.
+
+## <a name="code-layout"></a> Layout of a code — from the result to the sources
+**Required for all Totum codes**: `code`, `codeAction`, `codeSelect`, formats, codes of tables and codes in rows of tables — when a new code is written and when an existing one is changed.
+A Totum code is read **from the result to its sources**, not "first the definitions, then the result" like in imperative languages.
+
+```totum
+a1=: if(condition: $#nfv = 4; condition: $marker != ""; condition: $marked_count = 0; then: $add_receipt)
+
+	~marker: $marked[0][marker_code]
+		~marked: listFilter(list: $payments; key: "type" = "receipt")
+			~payments: selectRowList(table: 'payments'; field: 'id'; field: 'type'; field: 'marker_code'; field: 'is_sent'; where: 'order_id' = #id)
+
+	marked_count: listCount(list: $sent)
+		~sent: listFilter(list: $payments; key: "is_sent" = true)
+
+	add_receipt: insert(table: 'receipts'; field: 'order_id' = #id; field: 'marker' = $marker)
+```
+
+**Order of the lines**
+- The first line is `=:` (or `a1=:`, `f1=:` …).
+- Under it, one tab deeper, go the lines it calls, in the order it names them, with an empty line between the branches.
+- Under every line, one tab deeper, go the lines that it uses, in the order it names them too.
+- A line never stands above the line that uses it: selects are not "prepared" in advance.
+- A source needed by one line stands right under that line.
+- A source needed by several branches but not named by the first line (`~payments` above) stands under the first line that names it; the other branches refer to it upwards.
+
+**A shared source inside a branch** — named both by the line of the branch and by lines deep inside it:
+- usually it stands right under the line of the branch, before its other children: an empty line before and after, an indent **one tab more** than these children have;
+- more rarely — after the whole branch, after an empty line.
+
+```totum
+=: $total
+
+	total: if(condition: $payments = $#lc; then: 0; else: $paid_sum)
+
+			~payments: selectRowList(table: 'payments'; field: 'amount'; field: 'is_paid'; where: 'order_id' = #id)
+
+		paid_sum: listSum(list: $paid[[amount]])
+			~paid: listFilter(list: $payments; key: "is_paid" = true)
+```
+
+**Indents and the zero column**
+- The indents show the tree of dependencies, also when it is deep.
+- A big subtree can be taken out of the depth into a separate block below — with the indent of the level it belongs to, not in the zero column.
+- Only these lines stand in the zero column:
+  - the lines of the sections (`=:`, `a1=:` …);
+  - common helpers of the whole code, as separate blocks at the end: lines called like functions with `{var: …}` and the main select used by many blocks;
+  - `catch:` — the very last.
+
+**Comments** — only headings, no explanations of what a line does and why: the agent explains in its answer to the user, not in the code.
+- `// REQUEST BODY` (capitals) — a block: the indent of the line it is the heading of, an empty line before and after;
+- `// items` (small letters, usually the name of the line) — a section inside a block, an empty line before it.
+
+**Nested blocks of code** (`` ```name:totum ``, page `syntax`, section `sx-text-inclusion`)
+- a block stands right after the line that calls it (e.g. a button of a panel and its variables);
+- a block common for several buttons — after the last of them;
+- a block called by `catch` — at the very end, after `catch`.
+
+**Check before saving**: for every line with an indent the line it stands under (one tab less) must name it as `$name`.
+Exceptions: a shared source of a branch (an additional tab or after the branch), the blocks taken out, the source of `listReplace` (two tabs, see [below](#listreplace-layout)).
+When you change a code of somebody else, keep its layout and do not rearrange the lines you do not change.
 
 ## <a name="fix-lines"></a> Fix lines with `~` when they are called more than once with the same value
 > **ATTENTION: the most common error is not using `~`.** Every time you write or change a Totum code, check the lines that are called
@@ -25,6 +90,10 @@ A line of a code is calculated every time it is referenced. If a line is used se
 =: rowListCreate(field: "value" = $list; field: "title" = $list)
 	~list: strSplit(str: #some_string; separator: ", ")
 ```
+
+**Put `~` on every line with a select and on every line that is called more than once.** A select called once today gets its second call with the next change of the code,
+and the unfixed line is not noticed then. The exceptions are the trap below and a select that is called both before and after a write
+([fresh-after-set](#fresh-after-set)).
 
 Trap — **`listReplace` and `while`**: a line that depends on the current element (`$#value_name`, `$#key_name`, the iterator of `while`, a `var` changed in the iteration)
 must NOT be fixed — `~` keeps the value of the first iteration for all the following ones. Fix only what is the same for every iteration:
@@ -54,7 +123,7 @@ The field has the setting **«Execute the code only on add»** (`codeOnlyInAdd`)
 
 ```totum
 =: $prev + $current
-	prev: select(table: $#ntn; field: 'paid_total'; where: 'client' = #client; where: 'date' <= #date; where: 'id' != #id; order: 'date' desc; order: 'id' desc)
+	~prev: select(table: $#ntn; field: 'paid_total'; where: 'client' = #client; where: 'date' <= #date; where: 'id' != #id; order: 'date' desc; order: 'id' desc)
 	current: if(condition: #paid = true; then: #amount; else: 0)
 ```
 
@@ -85,6 +154,51 @@ Not so — three queries to the same row:
 
 - Without `~` every `$company[…]` makes the query again — the gain is lost.
 - The same for several rows: several `selectList` with the same `where` — one `selectRowList` with all the fields.
+- **One task — one select of a table**: take all the rows and fields the code needs by one `~rows: selectRowList(…)` and work with the list:
+  a part of the rows — `listFilter`, a column — `$rows[[field]]`, the number — `listCount`, a piece — `listCut`. Do not select the same rows again with another `where`.
+
+## <a name="exists-check"></a> "Is there such a row" — `select`, not `selectList`
+To check that a row exists take one value by `select`: it reads one row. `selectList` / `selectRowList` + `listCount` read **all** the found rows — there may be a million of them.
+
+```totum
+=: if(condition: $exists != ""; then: "is"; else: "none")
+	~exists: select(table: 'some_table'; field: 'id'; where: 'client' = #client)
+```
+
+If the rows themselves are needed further in the code, one `~selectRowList` is enough: compare it with `$#lc` ([empty-list](#empty-list)).
+
+## <a name="mass-writes"></a> Many rows are written by one call — `setList`, `setListExtended`, `insertList`, `deleteList`
+`set`, `insert` and `delete` change **one** row. Every call of a write function starts the core separately: the table is loaded, recalculated and saved, its action codes run.
+
+| task | function |
+|---|---|
+| one value into many rows | `setList` |
+| different values into different rows | `setListExtended` |
+| add many rows | `insertList` |
+| delete many rows | `deleteList` |
+
+- **No `while` / `listReplace` with a write inside**: every iteration is a separate call of the core. Collect the lists first, then call the `*List` function once.
+- **Do not call a write with an empty list** — check the list in the condition of the action:
+
+```totum
+=: if(condition: $ids != $#lc; then: $set)
+
+		~ids: selectList(table: 'orders'; field: 'id'; where: 'client' = #id; where: 'status' = "new")
+
+	set: setList(table: 'orders'; field: 'status' = "cancelled"; where: 'id' = $ids; log: true)
+```
+
+Trap: `where: 'id' = $ids` with an empty list finds nothing, but `where: 'id' != $ids` with an empty list finds **all the rows** of the table.
+
+**Different values into different rows** — the lists of `field` and `where` are matched by position:
+
+```totum
+=: setListExtended(table: 'some_table'; field: 'some_field' = $rows[[value]]; where: 'id' = $rows[[id]]; log: true)
+```
+
+- One value in `field` goes into all the rows. Lists of different length are an **error**, nothing is written.
+- `field: 'some_field' = "*NONE*"` switches the field off, `where: 'some_field' = "*ALL*"` switches the condition off.
+- Trap: **`setList` with a list in `field` does not distribute the values** — every row gets the whole list.
 
 ## <a name="short-lists"></a> Short lists — inline `` json`…` ``, not a separate line with `listCreate`
 A short constant list or `row` is written right in the parameter with the JSON literal instead of a separate line `listCreate(item: …; item: …)`:
@@ -101,6 +215,35 @@ A short constant list or `row` is written right in the parameter with the JSON l
   (page `syntax`, section `sx-json-values`).
 - A function call cannot be written inside `` json`…` `` — calculate it in a separate line and put `$line`.
 - `listCreate` stays for lists built from many calculated parts or for long lists.
+
+## <a name="keys-no-quotes"></a> Keys in square brackets — without quotes
+A key of Latin letters, digits and `_` without spaces is written **without quotes**: `$row[some_key]`, `#field[some_key]`, `$rows[[some_key]]`, `$rows[0][some_key]`.
+
+```totum
+=: $row[client_name]
+	~row: selectRow(table: 'orders'; field: 'client_name'; where: 'id' = #order)
+```
+
+Not so: `$row["client_name"]`. Quotes are only for keys with spaces, technical symbols or not Latin letters: `$row["Представление"]`, `$row["date.settings"]`.
+A key from a line or a variable — `$row[$key]`, `$row[$#key]`.
+
+## <a name="line-breaks"></a> A line break — `$#nl`, not `"\n"`
+`"\n"` in a string of a Totum code is two characters, a backslash and `n`. A line break is `$#nl`:
+
+```totum
+=: str`"Order" ++ #order_num + $#nl + #comment`
+```
+
+## <a name="catch-sugar"></a> `=catch:` — the short form of `tryCatch`
+`=catch: …` with a line `catch:` is a correct code: it is `tryCatch`, the text of the error is in `$#exception`. Do not "fix" it to `=: tryCatch(…)`:
+
+```totum
+=catch: $send
+
+	send: emailSend(to: #email; title: "Order"; body: #text)
+
+catch: insert(table: 'error_messages'; field: 'message' = $#exception; log: true)
+```
 
 ## <a name="str-concatenation"></a> Strings: `str` right in the parameter, `++` instead of spaces inside quotes, `strAdd` with `'…'` for strings with `"`
 `` str`…` `` is written **right in the parameter of the function** — not in a separate line that is only passed to the parameter:
@@ -202,7 +345,7 @@ Trap: for `` json`[1, "", 2]` `` the condition `$list = ""` is `true`, `$list = 
 ```totum
 =: listCreate(item: $set; item: #status; item: $new_status; item: @some_table.status[#id])
 	set: set(table: $#ntn; field: 'status' = "done"; where: 'id' = #id)
-	new_status: select(table: $#ntn; field: 'status'; where: 'id' = #id)
+	~new_status: select(table: $#ntn; field: 'status'; where: 'id' = #id)
 ```
 
 Result for `status` = `"new"`: `[null, "new", "done", "done"]` — `#status` is still the start value.
@@ -214,7 +357,7 @@ The line that gives the source `list` has an **additional** indent — **two** t
 
 ```totum
 =: listReplace(list: $rows; action: "total" = $total; value: "row")
-		rows: selectRowList(table: 'order_items'; field: 'id'; field: 'price'; field: 'quantity')
+		~rows: selectRowList(table: 'order_items'; field: 'id'; field: 'price'; field: 'quantity')
 	total: $#row[price] * $#row[quantity]
 ```
 

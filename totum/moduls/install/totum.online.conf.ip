@@ -59,5 +59,10 @@ server {
     include fastcgi_params;
     fastcgi_param  SCRIPT_FILENAME  $document_root$fastcgi_script_name;
     fastcgi_read_timeout 300;
+
+    fastcgi_hide_header Cache-Control;
+    fastcgi_hide_header Expires;
+    fastcgi_hide_header Pragma;
+    add_header Cache-Control "private, no-cache" always;
     }
 }

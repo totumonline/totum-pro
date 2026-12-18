@@ -125,7 +125,7 @@ class TableController extends interfaceController
             }
             $Actions = $this->getTableActions($request, $method);
 
-            if (!in_array($method, ['checkForNotifications', 'checkTableIsChanged', 'getHelpLinks'])) {
+            if (!in_array($method, ['checkForNotifications', 'checkTableIsChanged', 'checkFieldVersions', 'checkCodeVersions', 'getHelpLinks'])) {
                 $this->Totum->transactionStart();
             }
 
@@ -371,8 +371,18 @@ class TableController extends interfaceController
         $tree = array_values($tree);
 
         if (empty($tree) && $this->isMainAction) {
+            $favorites = $this->User->getFavoriteTables();
+            foreach (Tree::init($this->Config)->getAnchorsByStoredIds($favorites, $this->User) as $anchorId => $anchor) {
+                $tree[] = [
+                        'id' => 'tree' . $anchorId
+                        , 'text' => $anchor['title']
+                        , 'type' => 'link'
+                        , 'link' => $this->modulePath . $anchorId . '/'
+                        , 'parent' => '#'
+                    ] + ($anchor['icon'] ? ['icon' => 'fa fa-' . $anchor['icon']] : []);
+            }
             foreach (Table::init($this->Config)->getAll(
-                ['id' => $this->User->getFavoriteTables()],
+                ['id' => array_values(array_filter($favorites, fn($id) => (int)$id > 0))],
                 'id, top, title, type, icon, name',
                 'sort'
             ) as $t) {
@@ -462,10 +472,20 @@ class TableController extends interfaceController
                 $this->User->getRoles()
             );
         }
+        $anchors = Tree::init($this->Config)->getAnchorsByStoredIds(
+            array_column($topBranches, 'default_table'),
+            $this->User
+        );
         foreach ($topBranches as &$branch) {
             $href = $this->modulePath . $branch['id'] . '/';
 
-            if (!empty($branch['default_table']) && $this->User->isTableInAccess($branch['default_table'])) {
+            if ((int)$branch['default_table'] < 0) {
+                /*The default table is a shortcut*/
+                $anchorId = -(int)$branch['default_table'];
+                if ((int)($anchors[$anchorId]['top'] ?? 0) === (int)$branch['id']) {
+                    $href = $this->modulePath . $anchorId . '/';
+                }
+            } elseif (!empty($branch['default_table']) && $this->User->isTableInAccess($branch['default_table'])) {
                 $href .= $branch['default_table'] . '/';
             }
             $branch['href'] = $href;
@@ -897,6 +917,9 @@ class TableController extends interfaceController
 
         if (!is_callable([$Actions, $method])) {
             throw new errorException($error);
+        }
+        if ($this->anchorId && $Actions instanceof ReadTableActions) {
+            $Actions->setAnchorId((int)$this->anchorId);
         }
         $Actions->unblockServices();
         return $Actions;

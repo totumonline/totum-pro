@@ -7,6 +7,7 @@ use PDO;
 use Symfony\Component\Console\Output\OutputInterface;
 use totum\common\calculates\CalculateAction;
 use totum\common\Lang\RU;
+use totum\common\logs\CodesHistory;
 use totum\common\sql\Sql;
 use totum\config\Conf;
 use totum\fieldTypes\fieldParamsResult;
@@ -337,6 +338,7 @@ CONF;
     {
         $Sql = $this->Sql;
         $Sql->transactionStart();
+        CodesHistory::setSource($this->Config, CodesHistory::INSTALL);
 
         $this->consoleLog('Check/create schema');
         if ($this->Config->getSchema() === 'public') {
@@ -410,6 +412,7 @@ CONF;
 
         $this->consoleLog('Commit database transaction');
         $Sql->transactionCommit();
+        CodesHistory::setSource($this->Config, null);
     }
 
     /**
@@ -588,6 +591,8 @@ CONF;
      */
     public function updateSchema(array $schemaData, $withDataAndCodes = false, $matchesName = '')
     {
+        $historySource = CodesHistory::getSource($this->Config);
+        CodesHistory::setSource($this->Config, $historySource ?? trim('update ' . $matchesName));
         $this->Totum->transactionStart();
         $funcCategories = $this->getFuncCategories($schemaData['categories']);
 
@@ -706,6 +711,7 @@ CONF;
         $getTreeId('set default tables and sort');
 
         $this->Totum->transactionCommit();
+        CodesHistory::setSource($this->Config, $historySource);
 
         return [$schemaRows, $funcRoles, $getTreeId, $funcCategories];
     }
@@ -1129,6 +1135,9 @@ CONF;
                 $item = json_encode($item, JSON_UNESCAPED_UNICODE);
             }
             $TableModel->updatePrepared(true, $row, ['id' => $selectedRow['id']]);
+            if ($codes = Table::codesOfRow($row)) {
+                (new CodesHistory($this->Totum))->table((int)$selectedRow['id'], $selectedRow['name'], array_intersect_key($selectedRow, $codes), $codes);
+            }
         }
     }
 
