@@ -34,6 +34,8 @@ Filters are stateless: pass `filters` in every call. Cell marks: `Title [key]` s
 `#fieldParams(number(3))` the cell is shown and edited in web as a field of this type (setFieldParams of the format) - write a value of it, get_cell shows its params.
 Visual formats (color, bold, background…) are not shown by default: `styles: true` of read_table / get_row gives `#style(color: ##tomato; bold: true)`
 (##name — user colors of ttm__colors, the legend is in "## Styles"); get_cell shows them always.
+Long texts (type text, Data): get_value with lines: true gives the text with numbers of lines and its hash, edit_text changes a part of it - fragments {"old","new"} or lines {"lines":"5-7","new"} -
+and answers with the diff. Do not make a local copy to change it and send the whole text back. Re-read a value right before you change it: the user may work in the same table.
 get_cell = right-click panel of a cell: full value, calculated value, style, description, panel buttons, log of manual changes.
 Actions (buttons, edits with code) report what they did in "## Side effects". Windows opened by an action are shown at once
 in "## Opened window" sections of the same answer: a table (linkToTable / linkToDataTable) is already read like read_table

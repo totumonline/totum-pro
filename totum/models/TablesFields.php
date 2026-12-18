@@ -4,6 +4,7 @@ namespace totum\models;
 
 use totum\common\errorException;
 use totum\common\Lang\RU;
+use totum\common\logs\CodesHistory;
 use totum\common\Model;
 use totum\common\Totum;
 use totum\models\traits\WithTotumTrait;
@@ -24,10 +25,16 @@ class TablesFields extends Model
         if ($rows = $this->getAll($where)) {
             $this->Sql->transactionStart();
             if (parent::delete($where, $ignore)) {
+                $History = new CodesHistory($this->Totum);
                 foreach ($rows as $fieldRow) {
                     $fieldRow['name'] = json_decode($fieldRow['name'], true)['v'];
                     $fieldRow['table_id'] = json_decode($fieldRow['table_id'], true)['v'];
                     $fieldRow['category'] = json_decode($fieldRow['category'], true)['v'];
+                    $History->field(
+                        ['version' => json_decode($fieldRow['version'] ?? '', true)['v'] ?? null] + $fieldRow,
+                        json_decode($fieldRow['data_src'] ?? '', true)['v'] ?? [],
+                        null
+                    );
 
                     if (in_array($fieldRow['name'], Model::serviceFields)) {
                         throw new errorException($this->translate('You cannot delete system fields.'));
@@ -70,6 +77,14 @@ class TablesFields extends Model
         $this->checkNumberIndexOnTypeChange($params, $oldRow);
 
         $r = parent::update($params, $where);
+
+        if ($r && $oldRow && key_exists('data_src', $params)) {
+            (new CodesHistory($this->Totum))->field(
+                ['id' => $oldRow['id'], 'table_id' => $oldRow['table_id']['v'], 'name' => $name ?? $oldRow['name']['v'], 'version' => $oldRow['version']['v'] ?? null],
+                $oldRow['data_src']['v'] ?? [],
+                json_decode($params['data_src'], true)['v'] ?? []
+            );
+        }
 
         if ($oldRow && ($table = $this->Totum->getTableRow($oldRow['table_id']['v'])) && $table['type'] !== 'tmp' && $table['type'] !== 'calcs') {
             $Table = $this->Totum->getTable($table);
@@ -142,6 +157,9 @@ class TablesFields extends Model
         $this->Sql->transactionStart();
         if ($id = parent::insertPrepared($vars, $returning, $ignore, $cacheIt)) {
             $tableRow = $this->Totum->getTableRow($tableRowId);
+            (new CodesHistory($this->Totum))->field(['id' => $id, 'table_id' => $tableRowId, 'name' => $name, 'version' => $decodedVars['version'] ?? null],
+                null,
+                $decodedVars['data_src']);
 
             if (!is_null($this->afterField)) {
                 if ($fields = $this->executePrepared(

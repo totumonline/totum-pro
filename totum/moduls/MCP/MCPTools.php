@@ -40,6 +40,7 @@ class MCPTools
     protected const INSERT_HASH = ['type' => 'string', 'description' => 'Hash (i-…) of the insert row from insert_row'];
     protected const IDS = ['type' => 'array', 'items' => ['type' => 'integer']];
     protected const NAMES = ['type' => 'array', 'items' => ['type' => 'string']];
+    protected const TEXT_SETTING = ['type' => 'string', 'description' => 'Only for data_src of tables_fields: name of the setting with a text, e.g. "code", "codeAction", "format"'];
     protected const STYLES = ['type' => 'boolean', 'description' => 'Also the visual formats of web (not needed usually): #style(color: ##tomato; bold: true; …) '
         . 'of cells and rows (setFormat / setRowFormat), panelColor of fields in titles, section "## Styles" — interlace of the table and the user colors ##name (ttm__colors)'];
     /* values of file fields in writes */
@@ -104,8 +105,16 @@ class MCPTools
                 'required' => ['table', 'id'],
             ],
             'get_value' => [
-                'description' => 'Full value of one field: long text, all comments, list of files.',
-                'props' => static::TABLE_PROPS + ['field' => ['type' => 'string'], 'id' => ['type' => 'integer', 'description' => 'Row id for column fields']],
+                'description' => 'Full value of one field: long text, all comments, list of files. lines: true — a text with the numbers of the lines and its hash, '
+                    . 'for edit_text (text fields; Data fields (listRow) — as pretty JSON; one setting of data_src of tables_fields — with setting).',
+                'props' => static::TABLE_PROPS + [
+                        'field' => ['type' => 'string'],
+                        'id' => ['type' => 'integer', 'description' => 'Row id for column fields'],
+                        'setting' => static::TEXT_SETTING,
+                        'lines' => ['type' => 'boolean', 'description' => 'Numbered lines «N→text» (the number and the arrow are not a part of the text) and the hash of the text'],
+                        'from' => ['type' => 'integer', 'description' => 'With lines: the first line to show'],
+                        'to' => ['type' => 'integer', 'description' => 'With lines: the last line to show'],
+                    ],
                 'required' => ['table', 'field'],
             ],
             'get_cell' => [
@@ -299,6 +308,28 @@ class MCPTools
                     ],
                 'required' => ['table'],
             ],
+            'edit_text' => [
+                'description' => 'Change a part of a long text without sending the whole of it: text fields (codes of tables, crons, notifications… too), Data fields (listRow — as pretty JSON), '
+                    . 'one setting of data_src of tables_fields (code, codeAction, codeSelect, format, help…) — with setting. '
+                    . 'edits — one of the two ways: fragments {"old", "new"} — old is an exact text (tabs!) found once, or "all": true; applied one after another; '
+                    . 'or numbers of lines {"lines": "5-7", "new"} / {"after": 5, "new"} — all the numbers are of the text read by get_value with lines: true, hash of that answer is required. '
+                    . 'Saved like edit (rights, blocks, action codes). The answer has the diff and the new hash; dry_run: true — only the diff.',
+                'props' => static::TABLE_PROPS + static::WRITE_PROPS + [
+                        'field' => ['type' => 'string'],
+                        'id' => ['type' => 'integer', 'description' => 'Row id for column fields; omit for params/footers'],
+                        'setting' => static::TEXT_SETTING,
+                        'edits' => ['type' => 'array', 'items' => ['type' => 'object', 'properties' => [
+                            'old' => ['type' => 'string', 'description' => 'Exact fragment of the text (may be several lines)'],
+                            'new' => ['type' => ['string', 'null'], 'description' => 'New text. Fragments: "" deletes. Lines: omit or null — delete the lines, "" — one empty line'],
+                            'all' => ['type' => 'boolean', 'description' => 'With old: replace all the occurrences'],
+                            'lines' => ['type' => 'string', 'description' => 'Replace these lines: "5" or "5-7"'],
+                            'after' => ['type' => 'integer', 'description' => 'Add new after this line, 0 — to the beginning'],
+                        ]]],
+                        'hash' => ['type' => 'string', 'description' => 'Hash of the text from get_value with lines: true / the previous edit_text: error if the text was changed since then. Required for lines / after'],
+                        'dry_run' => ['type' => 'boolean', 'description' => 'Only show the diff, nothing is saved'],
+                    ],
+                'required' => ['table', 'field', 'edits'],
+            ],
             'insert_row' => [
                 'description' => 'The correct way to add a row. Insert row like in web: a new row that is filled step by step and recalculated by the code after every change '
                     . '(values and select options depending on other fields, buttons active in the insert row). Without insert_hash — opens a new insert row '
@@ -464,7 +495,7 @@ class MCPTools
             'search_codes' => [
                 'description' => 'Creator: search through all the codes of the schema like grep — fields (code, codeAction, codeSelect, format… of data_src), '
                     . 'tables (default_action, row_format, table_format, on_duplicate) and data (rows/params of text fields with the totum code: crons, notification_codes, '
-                    . 'ttm__custom_functions…). Answer: the codes by tables with the matching lines (line numbers) and how to open the whole code. '
+                    . 'ttm__custom_functions…). Codes inside cycles (text fields with the totum code of calcs tables) are read only with cycles_table — the answer says when there are such fields. Answer: the codes by tables with the matching lines (line numbers) and how to open the whole code. '
                     . 'Who uses a table — q "\'orders\'"; a field — q "status" with word: true (#status, \'status\'); a custom function — q "specName"; '
                     . 'external actions (mail, http…) before a test — external: true (fields: mock / no mock in the help).',
                 'props' => [
@@ -473,7 +504,9 @@ class MCPTools
                     'word' => ['type' => 'boolean', 'description' => 'q is not a part of a longer name: "status" finds #status, \'status\', not status_id'],
                     'external' => ['type' => 'boolean', 'description' => 'Only codes with external calls (emailSend, getFromScript, execSSH…; the kinds of debug); without q — the lines of the calls'],
                     'in' => ['type' => 'array', 'items' => ['type' => 'string', 'enum' => MCPCodeSearch::IN], 'description' => 'Scopes, default all: fields, tables (codes of tables), data (codes in rows of tables)'],
-                    'table' => ['type' => 'string', 'description' => 'Only the codes of this table (id or name): its fields, its table codes, its rows'],
+                    'table' => ['type' => 'string', 'description' => 'Only the codes of this table (id or name): its fields, its table codes, its rows; with cycles_table — only this calcs table of the cycles'],
+                    'cycles_table' => ['type' => 'string', 'description' => 'Search the codes INSIDE THE CYCLES of this cycles table (id or name): the values of the text fields with the totum code of its calcs tables; nothing else is searched in this call. May be long when there are many cycles — narrow with table / cycle'],
+                    'cycle' => ['type' => ['integer', 'array'], 'items' => ['type' => 'integer'], 'description' => 'With cycles_table: only these cycles (id or a list)'],
                     'settings' => static::NAMES + ['description' => 'Only these codes: code, codeAction, codeSelect, format, codeChart, treeViewCode, selectTableAction (fields); '
                             . 'default_action, row_format, table_format, on_duplicate (tables); without data'],
                     'off' => ['type' => 'boolean', 'description' => 'Also the switched-off codes of fields (kept in data_src, do not work)'],
@@ -530,6 +563,29 @@ class MCPTools
                 'creator' => true,
                 'noDebug' => true,
             ],
+            'codes_history' => [
+                'description' => 'Creator: history of the codes of fields (code, codeAction, codeSelect, format…) and tables (default_action, row_format…): who changed a code, when and what — '
+                    . 'changes from web, of agents, codes and updates of Totum. Without id — the list of changes (the newest first), with id — the diff of a change, '
+                    . 'with id and text — the whole code before / after it. Deleted fields and tables keep their last codes here.',
+                'props' => [
+                    'id' => ['type' => 'integer', 'description' => 'Change (#id of the list): its diff'],
+                    'text' => ['type' => 'string', 'enum' => ['old', 'new'], 'description' => 'With id: the whole code before (old) / after (new) the change instead of the diff'],
+                    'table' => ['type' => 'string', 'description' => 'Only the codes of this table and its fields (id or name, also a deleted one)'],
+                    'field' => ['type' => 'string', 'description' => 'Only this field: name or id of the row of tables_fields'],
+                    'setting' => static::NAMES + ['description' => 'Only these codes: code, codeAction, codeSelect, format, codeChart, treeViewCode, selectTableAction (fields); '
+                            . 'default_action, row_format, table_format, on_duplicate (tables)'],
+                    'user' => ['type' => 'string', 'description' => 'Login or id of the user who made the changes'],
+                    'from' => ['type' => 'string', 'description' => 'From the date "Y-m-d" / "Y-m-d H:i"'],
+                    'to' => ['type' => 'string', 'description' => 'To the date (including)'],
+                    'q' => ['type' => 'string', 'description' => 'Changes that added or removed this text (case-insensitive)'],
+                    'diff' => ['type' => 'boolean', 'description' => 'The list with the diffs of all the changes of the page'],
+                    'offset' => ['type' => 'integer', 'description' => 'Next page, default 0'],
+                    'limit' => ['type' => 'integer', 'description' => 'Changes on page, default ' . MCPCodesHistory::DEFAULT_LIMIT . ' (with diff ' . MCPCodesHistory::DEFAULT_LIMIT_DIFF . '), max ' . MCPCodesHistory::MAX_LIMIT],
+                ],
+                'required' => [],
+                'creator' => true,
+                'noDebug' => true,
+            ],
             'search_docs' => [
                 'description' => 'Search in the documentation of Totum (code syntax, functions, field types and settings, table settings, interface, cycles, API, …): '
                     . 'sections that have all the words (parts of words work, case and ё/е insensitive; a function / setting name ranks first) with their ref and a fragment. '
@@ -567,7 +623,7 @@ class MCPTools
     /* tools that do not change the data (MCP annotation readOnlyHint: clients may call them without a confirmation);
        read_table recalculates the changed like the opening of web, get_value / get_cell mark comments as read like web */
     protected const READ_ONLY_TOOLS = ['list_tables', 'get_table_schema', 'read_table', 'get_row', 'get_value', 'get_cell', 'get_select_options', 'get_file',
-        'export_table', 'get_field_settings', 'search_codes', 'search_settings', 'role_usage', 'search'];
+        'export_table', 'get_field_settings', 'search_codes', 'search_settings', 'role_usage', 'codes_history', 'search'];
 
     protected function isToolOff(array $tool): bool
     {
@@ -680,7 +736,7 @@ class MCPTools
     /* the tool of the call (prepare: writes of a strict table need "updated") */
     protected string $toolName = '';
     /* writes that web checks against tableData.updated (strict tables: actual «strong»); edit_panel — with save */
-    protected const STRICT_TOOLS = ['edit', 'add_row', 'delete_rows', 'restore_rows', 'duplicate_rows', 'reorder_rows', 'recalc_rows'];
+    protected const STRICT_TOOLS = ['edit', 'edit_text', 'add_row', 'delete_rows', 'restore_rows', 'duplicate_rows', 'reorder_rows', 'recalc_rows'];
 
     protected function runTool(Totum $Totum, Conf $Config, string $name, array $args): string
     {
@@ -836,7 +892,7 @@ class MCPTools
      */
     protected function checkOneCycle(Totum $Totum, string $tool, array $args): void
     {
-        if (in_array($tool, ['list_tables', 'read_table', 'get_table_schema', 'get_field_settings', 'search_codes', 'search_settings', 'role_usage']) || empty($args['table'])
+        if (in_array($tool, ['list_tables', 'read_table', 'get_table_schema', 'get_field_settings', 'search_codes', 'search_settings', 'role_usage', 'codes_history']) || empty($args['table'])
             || ($Totum->getConfig()->getTableRow(is_int($args['table']) ? $args['table'] : (string)$args['table'])['type'] ?? null) !== 'cycles') {
             return;
         }
@@ -1261,6 +1317,11 @@ class MCPTools
         return (new MCPSettingsSearch($Totum, $this->Creator->fieldSettings()))->search($args);
     }
 
+    protected function toolCodesHistory(Totum $Totum, array $args): string
+    {
+        return (new MCPCodesHistory($Totum))->answer($args);
+    }
+
     protected function toolRoleUsage(Totum $Totum, array $args): string
     {
         return (new MCPSettingsSearch($Totum, $this->Creator->fieldSettings()))->roleUsage($args);
@@ -1410,6 +1471,11 @@ class MCPTools
         [$Resolver, $Actions] = $this->prepare($Totum, $args, false);
         $field = $this->visibleField($Resolver, (string)($args['field'] ?? ''));
         /* before getValue: the core marks the comments as read when they are opened */
+        if (!empty($args['lines']) || !empty($args['setting'])) {
+            [$text, $state] = $this->textOfField($Resolver, $Actions, $field, $args);
+            return '# ' . $this->textLabel($Resolver, $field, $args) . $state . ' · lines ' . (substr_count($text, "\n") + 1) . ' · hash ' . MCPTextEdit::hash($text) . "\n\n"
+                . (empty($args['lines']) ? $text . "\n" : MCPTextEdit::numbered($text, isset($args['from']) ? (int)$args['from'] : null, isset($args['to']) ? (int)$args['to'] : null));
+        }
         $unread = $field['type'] === 'comments' ? $Actions->mcpUnreadComments($field['name'], !empty($args['id']) ? (int)$args['id'] : null) : 0;
         $value = $Actions->getValue(['fieldName' => $field['name'], 'rowId' => $args['id'] ?? null])['value'];
 
@@ -1426,6 +1492,56 @@ class MCPTools
             default:
                 return $out . MCPMarkdown::scalar($value) . "\n";
         }
+    }
+
+    protected function textLabel(MCPTableResolver $Resolver, array $field, array $args): string
+    {
+        return $Resolver->getTable()->getTableRow()['name'] . '.' . $field['name'] . (!empty($args['id']) ? ' · id ' . (int)$args['id'] : '')
+            . ($field['type'] === 'fieldParams' ? ' · setting ' . $args['setting'] : ' · ' . $field['type']);
+    }
+
+    /**
+     * The text of get_value with lines / edit_text: a text field, a Data field as pretty JSON, a setting of data_src
+     * @return array [text, state for the header, fn(string new text): value for edit]
+     */
+    protected function textOfField(MCPTableResolver $Resolver, MCPReadTableActions|MCPWriteTableActions $Actions, array $field, array $args): array
+    {
+        $setting = (string)($args['setting'] ?? '');
+        if ($setting !== '' && $field['type'] !== 'fieldParams') {
+            throw new errorException('setting is only for the settings of fields (data_src of tables_fields), not for ' . $field['name']);
+        }
+        if (!in_array($field['type'], ['text', 'listRow', 'fieldParams'])) {
+            throw new errorException('Lines are for fields of the types text, listRow (Data) and for settings of data_src; ' . $field['name'] . ' is ' . $field['type']
+                . ': read it with get_value without lines, change it with edit');
+        }
+        $value = $Actions->getValue(['fieldName' => $field['name'], 'rowId' => $args['id'] ?? null])['value'];
+        if ($field['type'] === 'fieldParams') {
+            return $this->Creator->settingText($value, MCPCreator::flatRow($Resolver->getTable()->getTbl()['rows'][(int)($args['id'] ?? 0)] ?? []), $setting);
+        }
+        if ($field['type'] === 'listRow') {
+            return [static::jsonText($value), '', fn(string $text) => static::jsonValue($text)];
+        }
+        if (is_array($value)) {
+            throw new errorException('The value of ' . $field['name'] . ' is not a text: change it with edit');
+        }
+        return [(string)$value, '', fn(string $text) => $text];
+    }
+
+    public static function jsonText(mixed $value): string
+    {
+        return is_null($value) || $value === '' ? '' : json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRETTY_PRINT | JSON_PRESERVE_ZERO_FRACTION);
+    }
+
+    public static function jsonValue(string $text): mixed
+    {
+        if (trim($text) === '') {
+            return null;
+        }
+        $value = json_decode($text, true);
+        if ($value === null && strtolower(trim($text)) !== 'null') {
+            throw new errorException('The text after the edits is not a valid JSON (' . json_last_error_msg() . '), nothing is saved: the commas and brackets of the neighbouring lines');
+        }
+        return $value;
     }
 
     /**
@@ -2009,6 +2125,47 @@ class MCPTools
         }
 
         return $this->changesAnswer($Resolver, $Actions, $Actions->mcpEdit($modify, $reset), 'Saved') . $warning;
+    }
+
+    /**
+     * A part of a long text: the new text is made here from the current one and saved by toolEdit (all its checks)
+     */
+    protected function toolEditText(Totum $Totum, array $args): string
+    {
+        [$Resolver, $Actions] = $this->prepare($Totum, $args, true, [], false);
+        $field = $this->visibleField($Resolver, (string)($args['field'] ?? ''));
+        $isColumn = $field['category'] === 'column';
+        if ($isColumn && empty($args['id'])) {
+            throw new errorException('Field ' . $field['name'] . ' is a column: pass id of the row');
+        }
+        if (!$isColumn) {
+            unset($args['id']);
+        }
+        $this->checkFieldRight($Resolver, $field['name'], ['param', 'footer', 'column'], 'editable');
+
+        [$old, $state, $toValue] = $this->textOfField($Resolver, $Actions, $field, $args);
+        $new = MCPTextEdit::apply($old, is_array($args['edits'] ?? null) ? $args['edits'] : [], isset($args['hash']) ? (string)$args['hash'] : null);
+        if ($new === $old) {
+            throw new errorException('The edits do not change the text, nothing is saved');
+        }
+        $value = $toValue($new);
+        $label = $this->textLabel($Resolver, $field, $args) . $state;
+        $diff = "\n## Diff\n~~~diff\n" . MCPTextEdit::diff($old, $new) . "~~~\n";
+        if (!empty($args['dry_run'])) {
+            return '# ' . $label . "\n**dry_run: not saved**\n" . $diff;
+        }
+
+        $answer = $this->toolEdit($Totum, array_intersect_key($args, static::TABLE_PROPS + static::WRITE_PROPS)
+            + ($isColumn ? ['rows' => [(int)$args['id'] => [$field['name'] => $value]]] : ['params' => [$field['name'] => $value]]));
+
+        /* what is really stored: the code of the table may have changed the text */
+        [$Resolver, $Actions] = $this->prepare($Totum, array_diff_key($args, static::WRITE_PROPS), false, [], false);
+        [$saved] = $this->textOfField($Resolver, $Actions, $field, $args);
+        return $answer . "\n# " . $label . ' · lines ' . (substr_count($old, "\n") + 1) . ' → ' . (substr_count($saved, "\n") + 1)
+            . ' · hash ' . MCPTextEdit::hash($saved) . " (for the next edit_text)\n"
+            . ($saved !== ($field['type'] === 'listRow' ? static::jsonText($value) : $new)
+                ? "**the stored text differs from the sent one** (changed on saving): read it again — get_value with \"lines\": true\n" : '')
+            . $diff;
     }
 
     /**

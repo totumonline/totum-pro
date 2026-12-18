@@ -19,7 +19,7 @@ $searchButton = (($searchSettings['h_get_updates']['v'] ?? null) || ($searchSett
                 foreach ($topBranches ?? [] as $branch) {
                     ?>
                     <li class="<?= $branch['active'] ?? false ? 'active' : '' ?>">
-                        <a href="<?= $branch['href'] ?>">
+                        <a href="<?= $branch['href'] ?>" data-branch="<?= (int)$branch['id'] ?>">
                             <?= $branch['title'] ?>
                         <button class="btn btn-default btn-xxs crt" tabindex="-1" data-original-title="" title=""><i class="fa fa-caret-down"></i></button>
                         </a></li>
@@ -28,12 +28,12 @@ $searchButton = (($searchSettings['h_get_updates']['v'] ?? null) || ($searchSett
                 if ($isCreatorView) {
                     if ($Branch ?? false) { ?>
                         <li class="plus-top-branch"
-                            onClick="(new EditPanel('tree', BootstrapDialog.TYPE_DANGER, {id: <?= $Branch ?>})).then(function (json) { if (json) window.location.reload() })">
+                            onClick="(new EditPanel('tree', BootstrapDialog.TYPE_DANGER, {id: <?= $Branch ?>})).then(function (json) { if (json) { App.holdDialogs(); window.location.reload() } })">
                             <a><i class="fa fa-edit"></i></a></li>
                         <?php
                     } ?>
                     <li class="plus-top-branch"
-                        onClick="(new EditPanel('tree', BootstrapDialog.TYPE_DANGER, {})).then(function (json) { if (json) window.location.href=('/Table/'+json.chdata.rows[Object.keys(json.chdata.rows)[0]].id+'/');})">
+                        onClick="(new EditPanel('tree', BootstrapDialog.TYPE_DANGER, {})).then(function (json) { if (json) { App.holdDialogs(); window.location.href=('/Table/'+json.chdata.rows[Object.keys(json.chdata.rows)[0]].id+'/'); } })">
                         <a><i class="fa fa-plus"></i></a></li>
                     <?php
                 } ?>

@@ -23,6 +23,7 @@ use totum\models\CalcsTablesVersions;
 use totum\models\Table;
 use totum\models\TablesFields;
 use totum\models\TmpTables;
+use totum\models\UserV;
 use totum\tableTypes\aTable;
 use totum\tableTypes\RealTables;
 use totum\tableTypes\tmpTable;
@@ -31,6 +32,8 @@ class ReadTableActions extends Actions
 {
 
     protected bool $creatorCommonView = false;
+    /** The table is opened by this shortcut of the tree */
+    protected ?int $anchorId = null;
     protected $kanban_bases = [];
 
     /**
@@ -122,28 +125,41 @@ class ReadTableActions extends Actions
         }
     }
 
+    public function setAnchorId(int $anchorId): void
+    {
+        $this->anchorId = $anchorId;
+    }
+
+    /**
+     * What the star of the table stores in users.favorite: the table id or, if the table is opened by a shortcut,
+     * the negative id of the shortcut in the tree
+     */
+    protected function getFavoriteId(): ?int
+    {
+        if ($this->anchorId) {
+            return -$this->anchorId;
+        }
+        $tableId = (int)$this->Table->getTableRow()['id'];
+        return key_exists($tableId, $this->User->getTreeTables()) ? $tableId : null;
+    }
+
     public function setTableFavorite()
     {
         if ($this->post['status']) {
             $status = json_decode($this->post['status'], true);
-            if (key_exists(
-                    $this->Table->getTableRow()['id'],
-                    $this->User->getTreeTables()
-                ) && in_array(
-                    $this->Table->getTableRow()['id'],
-                    $this->User->getFavoriteTables()
-                ) !== $status) {
+            $favoriteId = $this->getFavoriteId();
+            if ($favoriteId && in_array($favoriteId, $this->User->getFavoriteTables()) !== $status) {
                 $Users = $this->Table->getTotum()->getTable('users');
                 if ($status) {
                     $favorite = array_merge(
                         $this->User->getFavoriteTables(),
-                        [$this->Table->getTableRow()['id']]
+                        [$favoriteId]
                     );
                 } else {
-                    $favorite = array_diff(
+                    $favorite = array_values(array_diff(
                         $this->User->getFavoriteTables(),
-                        [$this->Table->getTableRow()['id']]
-                    );
+                        [$favoriteId]
+                    ));
                 }
                 $Users->reCalculateFromOvers(['modify' => [$this->User->getId() => ['favorite' => $favorite]]]);
             }
@@ -1746,6 +1762,10 @@ table tr td.title{font-weight: bold}', 'html' => '{table}'];
         $result['withCsvButtons'] = $this->Table->isUserCanAction('csv');
         $result['withCsvEditButtons'] = $this->Table->isUserCanAction('csv_edit');
         $result['tableRow'] = $this->tableRowForClient($this->Table->getTableRow(), $visibleFields);
+        /*For the button "copy the path to the field"; not for the pages without authorization*/
+        if ($this->User->getVar('login') !== 'anonym') {
+            $result['tableRow']['name'] = $this->Table->getTableRow()['name'];
+        }
 
 
         $result['fields'] = $this->fieldsForClient($visibleFields);
@@ -2070,12 +2090,12 @@ table tr td.title{font-weight: bold}', 'html' => '{table}'];
         return $changedData;
     }
 
-    public function getFieldLog()
+    /**
+     * Access to the log of manual changes of a field (and of a row)
+     * @return array the visible fields of the table
+     */
+    protected function checkFieldLogAccess($field, $id): array
     {
-        $field = $this->post['field'];
-        $id = $this->post['id'] ?? null;
-        $rowName = $this->post['rowName'] ?? null;
-
         $fields = $this->Table->getVisibleFields('web');
         if (empty($fields[$field])) {
             throw new errorException($this->translate('Function [[%s]] is not found.', $field));
@@ -2090,6 +2110,72 @@ table tr td.title{font-weight: bold}', 'html' => '{table}'];
         if ($id) {
             $this->Table->checkIsUserCanViewIds('web', [(int)$id]);
         }
+        return $fields;
+    }
+
+    /**
+     * The last versions of a text field from its log of manual changes for the comparison in the code editor, the answer is as of getCodeVersions.
+     * When the saved value is not the last one in the log (changed by a code without the log, or before the log) it is the first version, without dt
+     */
+    public function getFieldVersions()
+    {
+        $name = (string)($this->post['field'] ?? '');
+        $id = (int)($this->post['id'] ?? 0) ?: null;
+        $field = $this->checkFieldLogAccess($name, $id)[$name];
+        if ($field['type'] !== 'text' || $this->Table->getTableRow()['type'] === 'tmp') {
+            return ['versions' => []];
+        }
+        $saved = (string)$this->getValue(['fieldName' => $name, 'rowId' => $field['category'] === 'column' ? $id : null])['value'];
+
+        $logs = $this->Totum->totumActionsLogger()->getVersions(
+            $this->Table->getTableRow()['id'],
+            $this->Table->getCycle()?->getId(),
+            $field['category'] === 'column' ? $id : null,
+            $name
+        );
+        $UserV = $this->Totum->getNamedModel(UserV::class);
+        $logins = $logs ? $UserV->getFieldIndexedById('login', ['id' => array_values(array_unique(array_column($logs, 'userid')))]) : [];
+        $versions = [];
+        if ($saved !== '' && (!$logs || $logs[0]['v'] !== $saved)) {
+            $versions[] = ['id' => 0, 'dt' => null, 'user' => null, 'source' => null, 'on' => true, 'code' => $saved, 'saved' => true];
+        }
+        foreach ($logs as $log) {
+            $versions[] = ['id' => $log['id'], 'dt' => $this->versionDate($log['dt']), 'user' => $UserV->getFio($log['userid']),
+                'login' => $logins[$log['userid']] ?? null, 'source' => $log['comment'] ?: null, 'on' => true, 'code' => $log['v']];
+        }
+        return ['versions' => $versions];
+    }
+
+    /**
+     * While a code is being edited web asks with the period of notifications if it is changed by somebody else: the id of the last record in the log
+     * of the field; the first time (post first) the saved value too
+     */
+    public function checkFieldVersions()
+    {
+        $this->withLog = false;
+        $name = (string)($this->post['field'] ?? '');
+        $id = (int)($this->post['id'] ?? 0) ?: null;
+        $field = $this->checkFieldLogAccess($name, $id)[$name];
+        if ($field['type'] !== 'text' || $this->Table->getTableRow()['type'] === 'tmp') {
+            return ['last' => null];
+        }
+        $rowId = $field['category'] === 'column' ? $id : null;
+        $result = ['last' => $this->Totum->totumActionsLogger()->getLastVersionId($this->Table->getTableRow()['id'], $this->Table->getCycle()?->getId(), $rowId, $name),
+            /* the times in _log are by the clock of the db */
+            'now' => $this->versionDate($this->Totum->getConfig()->getSql()->getField('select now()::timestamp(0)'))];
+        if (!empty($this->post['first'])) {
+            $result['code'] = (string)$this->getValue(['fieldName' => $name, 'rowId' => $rowId])['value'];
+        }
+        return $result;
+    }
+
+    public function getFieldLog()
+    {
+        $field = $this->post['field'];
+        $id = $this->post['id'] ?? null;
+        $rowName = $this->post['rowName'] ?? null;
+
+        $fields = $this->checkFieldLogAccess($field, $id);
 
         $logs = $this->Totum->totumActionsLogger()->getLogs(
             $this->Table->getTableRow()['id'],
@@ -2302,11 +2388,8 @@ table tr td.title{font-weight: bold}', 'html' => '{table}'];
             $_tableRow['cycle_id'] = $this->Table->getCycle()->getId();
         } else {
             $_tableRow  ['__is_in_favorites'] =
-                !key_exists(
-                    $this->Table->getTableRow()['id'],
-                    $this->User->getTreeTables()
-                ) ? null : in_array(
-                    $this->Table->getTableRow()['id'],
+                !($favoriteId = $this->getFavoriteId()) ? null : in_array(
+                    $favoriteId,
                     $this->User->getFavoriteTables()
                 );
             if ($this->User->isCreator() && in_array($this->Table->getTableRow()['type'], ['tmp', 'simple'])) {

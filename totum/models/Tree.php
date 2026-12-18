@@ -9,6 +9,7 @@
 namespace totum\models;
 
 use totum\common\Model;
+use totum\common\User;
 use totum\config\Conf;
 
 class Tree extends Model
@@ -104,6 +105,40 @@ SQL;
     )
     select * FROM r where top!=0 AND '.$parent.' order by ord');
         return $r;
+    }
+
+    /**
+     * Shortcuts (tree rows of the anchor type) which are available to the user.
+     * In users.favorite and tree.default_table a shortcut is stored as the negative id of its tree row
+     *
+     * @param array $ids stored values; those that are not shortcuts are skipped
+     * @return array [tree id => row]
+     */
+    public function getAnchorsByStoredIds(array $ids, User $User): array
+    {
+        $anchorIds = [];
+        foreach ($ids as $id) {
+            if (is_numeric($id) && (int)$id < 0) {
+                $anchorIds[] = -(int)$id;
+            }
+        }
+        if (!$anchorIds) {
+            return [];
+        }
+
+        $anchors = [];
+        foreach ($this->Sql->getAll('SELECT id, title, icon, ord, top, default_table, roles FROM tree__v
+    WHERE is_del = false AND type=\'anchor\' AND id IN (' . implode(',', array_unique($anchorIds)) . ') order by ord') as $row) {
+            if (!$row['default_table'] || !$User->isTableInAccess($row['default_table'])) {
+                continue;
+            }
+            $roles = json_decode($row['roles'] ?? '[]', true) ?: [];
+            if ($roles && !$User->isCreator() && !array_intersect($roles, $User->getRoles())) {
+                continue;
+            }
+            $anchors[(int)$row['id']] = $row;
+        }
+        return $anchors;
     }
 
     public function getBranchesForCreator($branchId = null, $onlyBranch = false)

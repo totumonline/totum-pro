@@ -334,7 +334,8 @@ class MCPSettingsSearch
         }
         $out .= "\n## Users — " . count($users) . "\n" . ($users ? MCPMarkdown::cut(implode(', ', $users), 3000) . "\n" : '');
 
-        $codes = (new MCPCodeSearch($this->Totum, $this->Settings))->roleCodes($id);
+        $CodeSearch = new MCPCodeSearch($this->Totum, $this->Settings);
+        $codes = $CodeSearch->roleCodes($id);
         $out .= "\n## Codes — " . count($codes) . ' · codes that check the roles ($#nr, userInRoles) and have the number ' . $id
             . ' (the number may be not the role: check the lines; a list of roles in a variable / another field is not found — search_codes {"q": "$#nr"})' . "\n";
         [$check, $number] = MCPCodeSearch::rolePatterns($id);
@@ -353,6 +354,7 @@ class MCPSettingsSearch
         if (count($codes) > static::ROLE_SECTION_LIMIT) {
             $out .= '… ' . (count($codes) - static::ROLE_SECTION_LIMIT) . ' more code(s): search_codes {"q": "' . $id . '", "word": true} by tables' . "\n";
         }
+        $out .= $CodeSearch->cyclesNote(null, ['q' => '$#nr']);
         return $out . "\nopen: a table — get_row {\"table\":\"tables\",\"id\":<id>}, a field — get_field_settings {\"id\":<id>}, a code — get_value of the «open» of search_codes\n";
     }
 

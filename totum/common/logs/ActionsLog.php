@@ -176,6 +176,58 @@ class ActionsLog
         );
     }
 
+    /**
+     * The id (as in getVersions) of the last record of a field in the log, null — there are no records
+     */
+    public function getLastVersionId($tableid, $cycleid, $rowid, $field): ?string
+    {
+        return $this->getModel()->getAll(
+            ['tableid' => $tableid, 'cycleid' => $cycleid ?: 0, 'rowid' => $rowid ?? 0, 'field' => $field],
+            'dt',
+            'dt desc',
+            '0,1' /* offset, limit */
+        )[0]['dt'] ?? null;
+    }
+
+    /**
+     * The last different values of a text field, the newest first: [{id, dt, userid, v, comment}], comment — the log text of a code that changed the field.
+     * The log keeps only the values after the changes
+     */
+    public function getVersions($tableid, $cycleid, $rowid, $field, int $limit = 20): array
+    {
+        $versions = [];
+        /* a pin, a reset and a log record of a code can repeat the value: some more than the limit are taken */
+        foreach ($this->getModel()->getAll(
+            [
+                'tableid' => $tableid,
+                'cycleid' => $cycleid ?: 0,
+                'rowid' => $rowid ?? 0,
+                'field' => $field
+            ],
+            'v, modify_text, action, userid, dt',
+            'dt desc, ctid desc', /* several changes in one transaction have the same time */
+            '0,' . $limit * 2 /* offset, limit */
+        ) as $log) {
+            $value = (string)$log['v'];
+            $comment = (string)$log['modify_text'];
+            /* a change by a user has the entered value there */
+            if ($comment === $value || mb_strlen($comment) > 100 || str_contains($comment, "\n")) {
+                $comment = '';
+            }
+            $version = ['id' => $log['dt'], 'dt' => $log['dt'], 'userid' => $log['userid'], 'v' => $value, 'comment' => $comment];
+            $last = array_key_last($versions);
+            if ($last !== null && $versions[$last]['v'] === $value) {
+                /* the moment the value appeared */
+                $versions[$last] = $version;
+            } elseif (count($versions) === $limit) {
+                break;
+            } else {
+                $versions[] = $version;
+            }
+        }
+        return $versions;
+    }
+
     protected function getVar($v)
     {
         if (is_array($v)) {
